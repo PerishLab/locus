@@ -16,9 +16,9 @@ use std::thread;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-struct Temp(PathBuf);
+struct Directory(PathBuf);
 
-impl Temp {
+impl Directory {
     fn new(label: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "locus-api-access-{label}-{}-{}",
@@ -34,7 +34,7 @@ impl Temp {
     }
 }
 
-impl Drop for Temp {
+impl Drop for Directory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -91,14 +91,14 @@ fn status(response: &str) -> &str {
 
 #[test]
 fn open() {
-    let home = Temp::new("open");
+    let home = Directory::new("open");
     let address = online(home.path(), Readers::default());
     assert_eq!(status(&call(address, "GET /api/v1/atoms", None, "")), "200");
 }
 
 #[test]
 fn guarded() {
-    let home = Temp::new("guarded");
+    let home = Directory::new("guarded");
     let address = online(home.path(), declared(home.path()));
     for authorization in [
         None,
@@ -142,7 +142,7 @@ fn refused() {
         format!("[[reader]]\nname = \"a\"\ndigest = \"{digest}\"\ntoken = \"alpha\"\n"),
     ];
     for text in cases {
-        let home = Temp::new("refused");
+        let home = Directory::new("refused");
         fs::write(home.path().join("locus-api.toml"), &text).expect("config");
         assert!(Readers::read(home.path()).is_err(), "{text}");
         let report = doctor(home.path(), "127.0.0.1:9");
@@ -152,7 +152,7 @@ fn refused() {
 
 #[test]
 fn retention() {
-    let home = Temp::new("retention");
+    let home = Directory::new("retention");
     let readers = declared(home.path());
     assert_eq!(readers.names(), ["liberte", "locus.santi"]);
     assert_eq!(
@@ -163,7 +163,7 @@ fn retention() {
 
 #[test]
 fn doctored() {
-    let home = Temp::new("doctored");
+    let home = Directory::new("doctored");
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     drop(
         runtime
