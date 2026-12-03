@@ -1332,9 +1332,9 @@ dependencies = [
 
 [[package]]
 name = "keel"
-version = "0.32.0"
+version = "0.33.1"
 source = "sparse+https://cargo.perish.uk/"
-checksum = "ebaa01120da1e91810a7f539d4483a1bdb58ae5885aafd1c0009318845fe80d1"
+checksum = "da3a16a87dfb94ae90832da640e4976b223b0c674b1ce68363b354f106b34157"
 dependencies = [
  "axum",
  "getrandom 0.3.4",
@@ -1349,9 +1349,9 @@ dependencies = [
 
 [[package]]
 name = "keel-column"
-version = "0.32.0"
+version = "0.33.1"
 source = "sparse+https://cargo.perish.uk/"
-checksum = "abe79199d35ac17bf59428627ce8955d4c1ee96b0ee67f9900f9c66a2c9ae791"
+checksum = "68a401aac31b53d98e53ebc401e787c4726905f4153fcfc320302132dd8d5228"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -1369,9 +1369,9 @@ dependencies = [
 
 [[package]]
 name = "keel-macro"
-version = "0.32.0"
+version = "0.33.1"
 source = "sparse+https://cargo.perish.uk/"
-checksum = "af51cc3f33337f31fbdc8ded0700815017da89f9f36684f0fd553bbccfc4cec5"
+checksum = "e7ca8099744d2d03b1659236db12dd61371976386c64ea10bc9c1bc6b6a39caa"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1456,12 +1456,12 @@ dependencies = [
 
 [[package]]
 name = "locus"
-version = "0.30.0"
+version = "0.31.0"
 source = "sparse+https://cargo.perish.uk/"
-checksum = "11bf716e7eee40dad4557cd01a3a649d18f78babbd1725caee55ebab8799cf70"
+checksum = "7f9487bf669e84020be47b51ef669a12c126d38b9592d43fdbde3ad999365b7f"
 dependencies = [
  "getrandom 0.3.4",
- "locus-macro 0.30.0",
+ "locus-macro 0.31.0",
  "radicula-lock",
  "rusqlite",
  "rustix",
@@ -1482,7 +1482,7 @@ dependencies = [
  "getrandom 0.3.4",
  "keel",
  "keel-column",
- "locus 0.30.0",
+ "locus 0.31.0",
  "locus-derivation",
  "plumb",
  "pollster",
@@ -1506,7 +1506,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "getrandom 0.3.4",
- "locus 0.30.0",
+ "locus 0.31.0",
  "locus-api",
  "locus-derivation",
  "plumb",
@@ -1545,9 +1545,9 @@ dependencies = [
 
 [[package]]
 name = "locus-macro"
-version = "0.30.0"
+version = "0.31.0"
 source = "sparse+https://cargo.perish.uk/"
-checksum = "19ebcc84f5fec63a22e47a31319ca24736291a3c737277c7d77d9c90469d4aa0"
+checksum = "1026e943bcad484ef42fd2bb1b285e64ca1e59637e34d15a7aae9e84f7d95114"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1859,14 +1859,14 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plumb"
-version = "0.169.0"
+version = "0.173.0"
 source = "sparse+https://cargo.perish.uk/"
-checksum = "347ffe463ba4c71f5ddc8a7100f129de8e4b871f4338153fd98424e73042ac9d"
+checksum = "081af0aa5f716abbc3f6ea707891a521f7682f4ca7bc3cd2195b427d8162bd0c"
 dependencies = [
  "base64 0.22.1",
  "clap",
  "dunce",
- "locus 0.30.0",
+ "locus 0.31.0",
  "object",
  "plumb-macro",
  "radicula-config",
@@ -1887,9 +1887,9 @@ dependencies = [
 
 [[package]]
 name = "plumb-macro"
-version = "0.169.0"
+version = "0.173.0"
 source = "sparse+https://cargo.perish.uk/"
-checksum = "2aa26c92ed36e0863577486695b63b4d8ce0e70258d546c415ae8306abad19a4"
+checksum = "58f9b9be2a20f2c17822a9f6cbdec923186bf17d66c102c03575c150aa156b99"
 dependencies = [
  "proc-macro2",
  "quote",
