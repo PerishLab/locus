@@ -11,7 +11,8 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    Ok,
+    #[serde(rename = "ok")]
+    Pass,
     Warn,
     Fail,
     Offline,
@@ -84,7 +85,7 @@ fn binary(version: &str, listen: SocketAddr) -> Check {
     if listen.ip().is_loopback() {
         Check::new(
             "binary",
-            Status::Ok,
+            Status::Pass,
             format!("locus-api {version}; {listen} is loopback"),
             None,
         )
@@ -108,7 +109,7 @@ fn live(listen: SocketAddr, protected: bool) -> Vec<Check> {
     let health = match agent.get(format!("{base}/health")).call() {
         Ok(response) if response.status() == 200 => Check::new(
             "health",
-            Status::Ok,
+            Status::Pass,
             format!("{base}/health answered 200"),
             None,
         ),
@@ -131,7 +132,7 @@ fn live(listen: SocketAddr, protected: bool) -> Vec<Check> {
             )];
         }
     };
-    if health.status != Status::Ok {
+    if health.status != Status::Pass {
         return vec![health];
     }
     let now = retention::now();
@@ -143,13 +144,13 @@ fn live(listen: SocketAddr, protected: bool) -> Vec<Check> {
     {
         Ok(response) if response.status() == 200 => Check::new(
             "atoms",
-            Status::Ok,
+            Status::Pass,
             format!("{base}/api/v1/atoms answered 200"),
             None,
         ),
         Ok(response) if protected && response.status() == 401 => Check::new(
             "atoms",
-            Status::Ok,
+            Status::Pass,
             format!("{base}/api/v1/atoms answered 401 without a token; declared readers guard it"),
             None,
         ),

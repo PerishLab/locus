@@ -1,11 +1,13 @@
-import type { Segment } from "../types.js";
+import type { Segment } from "../schema.js";
 import { measure } from "../wire/encode.js";
 
-export const maxlines = 64;
-export const maxbytes = 64 * 1024;
-export const maxage = 30_000;
-const maxtotal = 2 * 1024 * 1024;
-const maxsegments = 32;
+export const limit = {
+  lines: 64,
+  bytes: 64 * 1024,
+  age: 30_000,
+  total: 2 * 1024 * 1024,
+  segments: 32,
+};
 const ttl = 24 * 60 * 60 * 1000;
 
 export type Pruned = {
@@ -17,12 +19,12 @@ export type Pruned = {
 export function fits(seg: Segment, bytes: number, now: number, session: string): boolean {
   if (seg.sealed) return false;
   if (seg.session !== session) return false;
-  if (seg.count + 1 > maxlines || seg.bytes + bytes > maxbytes) return false;
-  return now - seg.created < maxage;
+  if (seg.count + 1 > limit.lines || seg.bytes + bytes > limit.bytes) return false;
+  return now - seg.created < limit.age;
 }
 
 export function ready(seg: Segment, seal: boolean, now: number): boolean {
-  return seg.sealed || seal || now - seg.created >= maxage;
+  return seg.sealed || seal || now - seg.created >= limit.age;
 }
 
 export function prune(object: IDBObjectStore, all: Segment[], now: number): Pruned {
@@ -38,7 +40,7 @@ export function prune(object: IDBObjectStore, all: Segment[], now: number): Prun
   }
   let bytes = keep.reduce((sum, seg) => sum + seg.bytes, 0);
   let rotated = 0;
-  while ((keep.length > maxsegments || bytes > maxtotal) && keep.length > 0) {
+  while ((keep.length > limit.segments || bytes > limit.total) && keep.length > 0) {
     const oldest = keep.shift();
     if (oldest && oldest.id !== undefined) {
       object.delete(oldest.id);
@@ -57,7 +59,7 @@ export function trim(
   let bytes = keep.reduce((sum, seg) => sum + seg.bytes, 0) + extra.bytes;
   let total = keep.length + extra.added;
   let rotated = 0;
-  while ((total > maxsegments || bytes > maxtotal) && keep.length > 0) {
+  while ((total > limit.segments || bytes > limit.total) && keep.length > 0) {
     const oldest = keep.shift();
     if (oldest && oldest.id !== undefined) {
       object.delete(oldest.id);

@@ -79,11 +79,11 @@ impl<'de> Deserialize<'de> for Key {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Context {
+pub struct Frame {
     values: Arc<BTreeMap<Role, Key>>,
 }
 
-impl Context {
+impl Frame {
     pub fn empty() -> Self {
         Self::default()
     }

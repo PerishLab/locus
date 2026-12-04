@@ -1,11 +1,11 @@
-use locus::{Atom, Config, Context, Edge, Engine, Hook, Observation, Origin, Policy};
+use locus::{Atom, Config, Edge, Engine, Frame, Hook, Observation, Origin, Policy};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as Task, Poll, Waker};
 
-type View<'a> = Option<(&'a Engine, &'a Context)>;
+type View<'a> = Option<(&'a Engine, &'a Frame)>;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -57,7 +57,7 @@ async fn asynchronous(view: View<'_>, pending: bool) -> usize {
 #[test]
 fn function() {
     let (engine, capture) = engine();
-    let context = Context::empty();
+    let context = Frame::empty();
     assert_eq!(observed(Some((&engine, &context)), Mode::Value), Ok(7));
 
     let atoms = capture.atoms();
@@ -84,7 +84,7 @@ fn function() {
 #[test]
 fn error() {
     let (engine, capture) = engine();
-    let context = Context::empty();
+    let context = Frame::empty();
     assert_eq!(
         observed(Some((&engine, &context)), Mode::Error),
         Err("expected")
@@ -95,7 +95,7 @@ fn error() {
 #[test]
 fn panic() {
     let (engine, capture) = engine();
-    let context = Context::empty();
+    let context = Frame::empty();
     let result = catch_unwind(AssertUnwindSafe(|| {
         observed(Some((&engine, &context)), Mode::Panic)
     }));
@@ -117,7 +117,7 @@ fn muted() {
 #[test]
 fn completion() {
     let (engine, capture) = engine();
-    let context = Context::empty();
+    let context = Frame::empty();
     assert_eq!(wait(asynchronous(Some((&engine, &context)), false)), 11);
     assert_eq!(capture.atoms().len(), 2);
 }
@@ -125,7 +125,7 @@ fn completion() {
 #[test]
 fn cancellation() {
     let (engine, capture) = engine();
-    let context = Context::empty();
+    let context = Frame::empty();
     {
         let future = asynchronous(Some((&engine, &context)), true);
         let mut future = pin!(future);

@@ -40,12 +40,12 @@ pub fn check(home: &Path, now: SystemTime) -> Check {
     if lines.is_empty() {
         return Check::new(
             NAME,
-            Status::Ok,
+            Status::Pass,
             "no producer is registered or expected".to_string(),
             None,
         );
     }
-    let status = if quiet { Status::Warn } else { Status::Ok };
+    let status = if quiet { Status::Warn } else { Status::Pass };
     Check::new(NAME, status, lines.join("; "), quiet.then_some(GATE))
 }
 

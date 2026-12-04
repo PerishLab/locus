@@ -1,6 +1,6 @@
 import type { Clock } from "./clock.js";
 import type { Scope } from "./scope.js";
-import type { Apply, Choice, Edge, Frame, Wrapper } from "./types.js";
+import type { Apply, Choice, Edge, Frame, Wrapper } from "./schema.js";
 
 export type Schema = "locus.trace" | "locus.span";
 

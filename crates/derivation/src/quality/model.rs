@@ -203,7 +203,8 @@ pub struct Report {
     pub tools: Pairing,
     pub classes: BTreeMap<String, u64>,
     pub outcomes: Option<Outcomes>,
-    pub readback: Option<Readback>,
+    #[serde(rename = "readback")]
+    pub check: Option<Readback>,
     #[serde(rename = "legacy_unscoped")]
     pub legacy: u64,
     #[serde(rename = "unscoped_attempts")]

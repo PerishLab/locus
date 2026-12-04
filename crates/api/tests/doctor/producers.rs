@@ -1,9 +1,9 @@
-use super::{Temp, detail, doctor, healthy, next, offline, status};
+use super::{Root, detail, doctor, healthy, next, offline, status};
 use std::fs::{self, File};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-fn expect(home: &Temp, names: &str) {
+fn expect(home: &Root, names: &str) {
     fs::write(
         home.path().join("locus-api.toml"),
         format!("[producers]\nexpected = [{names}]\n"),
@@ -11,7 +11,7 @@ fn expect(home: &Temp, names: &str) {
     .expect("declared");
 }
 
-fn touch(home: &Temp, name: &str, age: Duration) {
+fn touch(home: &Root, name: &str, age: Duration) {
     let path = home.path().join("spool").join(name);
     fs::write(&path, b"").expect("write");
     File::options()

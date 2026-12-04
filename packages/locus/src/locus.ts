@@ -15,7 +15,7 @@ import type {
   Metric,
   Options,
   Wrapper,
-} from "./types.js";
+} from "./schema.js";
 import { encode, extract, scrub } from "./wire/encode.js";
 import { admit, assemble, clean, descriptor, inherited } from "./wire/record.js";
 
@@ -25,7 +25,7 @@ function database(option?: IDBFactory | null): IDBFactory | null {
   return candidate && typeof candidate.open === "function" ? candidate : null;
 }
 
-function defaultfetch(): Fetcher {
+function browse(): Fetcher {
   return (input, init) => globalThis.fetch(input, init);
 }
 
@@ -67,7 +67,7 @@ export class Locus {
         endpoint,
         token: options?.token,
         headers: options?.headers,
-        fetcher: options?.fetcher ?? defaultfetch(),
+        fetcher: options?.fetcher ?? browse(),
         database: database(options?.database),
         notify: (diagnostic) => this.report(diagnostic),
       });

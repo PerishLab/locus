@@ -1,4 +1,4 @@
-use crate::{Context, Key, Role};
+use crate::{Frame, Key, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -195,7 +195,7 @@ impl Atom {
 
     pub(crate) fn new(
         header: Header,
-        context: &Context,
+        context: &Frame,
         choices: Vec<Choice>,
         candidate: Candidate,
     ) -> Self {
@@ -262,15 +262,15 @@ impl Candidate {
 
 #[derive(Clone, Debug)]
 pub struct Accepted {
-    context: Context,
+    context: Frame,
 }
 
 impl Accepted {
-    pub(crate) fn new(context: Context) -> Self {
+    pub(crate) fn new(context: Frame) -> Self {
         Self { context }
     }
 
-    pub fn context(&self) -> Context {
+    pub fn context(&self) -> Frame {
         self.context.clone()
     }
 }

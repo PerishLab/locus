@@ -17,4 +17,4 @@ export type {
   Origin,
   Source,
   Wrapper,
-} from "./types.js";
+} from "./schema.js";

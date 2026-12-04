@@ -52,11 +52,11 @@ fn reconciliation() {
     let outcomes = report.outcomes.unwrap();
     assert_eq!(outcomes.observed, 2);
     assert_eq!(outcomes.duplicate, 1);
-    let readback = report.readback.unwrap();
-    assert_eq!(readback.matched, 1);
-    assert_eq!(readback.pending, 1);
-    assert_eq!(readback.unexplained, 1);
-    assert_eq!(readback.duplicate, 1);
+    let check = report.check.unwrap();
+    assert_eq!(check.matched, 1);
+    assert_eq!(check.pending, 1);
+    assert_eq!(check.unexplained, 1);
+    assert_eq!(check.duplicate, 1);
 }
 
 #[test]

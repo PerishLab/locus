@@ -95,7 +95,7 @@ fn atom(id: &str, at: u64, payload: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn endtoend() {
+async fn observe() {
     let (mock, receiver) = upstream();
     let root = tempfile::tempdir().expect("tempdir");
     let config = Config::new(
@@ -126,7 +126,7 @@ async fn endtoend() {
     let second = atom("e2", 1_700_000_000_000_000_002, r#"{"passage":1}"#);
     let zipped = gzip(format!("{second}\n").as_bytes());
     let url = format!("http://{address}/api/observe");
-    let plaincopy = plain.clone();
+    let body = plain.clone();
     tokio::task::spawn_blocking(move || {
         let client = agent();
         let first = client
@@ -134,7 +134,7 @@ async fn endtoend() {
             .header("origin", "https://folio.perish.uk")
             .header("sec-fetch-site", "same-origin")
             .content_type("application/x-ndjson")
-            .send(format!("{plaincopy}\n").as_bytes())
+            .send(format!("{body}\n").as_bytes())
             .expect("plain");
         assert_eq!(first.status().as_u16(), 204);
 

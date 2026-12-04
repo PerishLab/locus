@@ -1,7 +1,7 @@
-use locus::{Atom, Config, Context, Engine, Hook, Kind, Observation, Policy, Role};
+use locus::{Atom, Config, Engine, Frame, Hook, Kind, Observation, Policy, Role};
 use std::sync::{Arc, Mutex};
 
-type View<'a> = Option<(&'a Engine, &'a Context)>;
+type View<'a> = Option<(&'a Engine, &'a Frame)>;
 
 #[derive(Default)]
 struct Capture {
@@ -26,7 +26,7 @@ impl Hook for Capture {
 }
 
 #[locus::trace(with = view, frame = frame)]
-fn outer(view: View<'_>) -> Option<Context> {
+fn outer(view: View<'_>) -> Option<Frame> {
     let (engine, _) = view?;
     let forked = engine.fork(frame.as_ref()?).expect("fork");
     worker(Some((engine, &forked)));
@@ -47,7 +47,7 @@ fn muted(view: View<'_>) -> bool {
 #[test]
 fn fork() {
     let (engine, capture) = engine();
-    let root = Context::empty();
+    let root = Frame::empty();
     let frame = outer(Some((&engine, &root))).expect("frame");
     let atoms = capture.atoms();
     assert_eq!(atoms.len(), 4);
@@ -66,7 +66,7 @@ fn fork() {
 fn unframed() {
     let (engine, _) = engine();
     let error = engine
-        .fork(&Context::empty())
+        .fork(&Frame::empty())
         .expect_err("fork without a span must refuse");
     assert_eq!(error.kind(), &Kind::Context);
 }

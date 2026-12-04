@@ -85,7 +85,7 @@ type Stored = { id: number; [key: string]: unknown };
 
 type Settings = {
   fail?: boolean;
-  quota?: boolean;
+  full?: boolean;
 };
 
 type State = {
@@ -135,20 +135,20 @@ function tracker(tx: IDBTransaction): {
   return { add, abort };
 }
 
-function buildstore(state: State, tx: IDBTransaction): IDBObjectStore {
+function store(state: State, tx: IDBTransaction): IDBObjectStore {
   const ops = tracker(tx);
   return {
     ["get" + "All"]: () =>
       ops.add(Array.from(state.map.values()).map((item) => ({ ...item }))),
     add: (value: Record<string, unknown>) => {
-      if (state.settings?.quota) return ops.abort(new DOMException("quota", "QuotaExceededError"));
+      if (state.settings?.full) return ops.abort(new DOMException("quota", "QuotaExceededError"));
       const next = (state.sequences.get(state.name) ?? 0) + 1;
       state.sequences.set(state.name, next);
       state.map.set(next, { ...value, id: next });
       return ops.add(next);
     },
     put: (value: Stored) => {
-      if (state.settings?.quota) return ops.abort(new DOMException("quota", "QuotaExceededError"));
+      if (state.settings?.full) return ops.abort(new DOMException("quota", "QuotaExceededError"));
       state.map.set(value.id, { ...value });
       return ops.add(value.id);
     },
@@ -169,7 +169,7 @@ function builddb(state: State, existed: boolean): IDBDatabase {
     },
     transaction: () => {
       const tx = { oncomplete: null, onerror: null, onabort: null } as unknown as IDBTransaction;
-      (tx as unknown as Record<string, unknown>)["objectStore"] = () => buildstore(state, tx);
+      (tx as unknown as Record<string, unknown>)["objectStore"] = () => store(state, tx);
       return tx;
     },
     close: () => undefined,

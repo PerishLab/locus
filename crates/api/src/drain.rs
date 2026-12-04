@@ -23,13 +23,13 @@ pub struct Tally {
     pub rejected: usize,
 }
 
-pub struct Drain {
+pub struct Intake {
     store: Arc<dyn Store>,
     rejected: PathBuf,
     registry: Arc<Registry>,
 }
 
-impl Drain {
+impl Intake {
     pub fn new(store: Arc<dyn Store>, rejected: PathBuf, registry: Arc<Registry>) -> Self {
         Self {
             store,

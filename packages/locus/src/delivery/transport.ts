@@ -1,5 +1,5 @@
 import { hex } from "../clock.js";
-import type { Diagnostic, Entry, Fetcher, Payload } from "../types.js";
+import type { Diagnostic, Entry, Fetcher, Payload } from "../schema.js";
 import { compress } from "../wire/compress.js";
 import { digest } from "../wire/hash.js";
 import { dispatch } from "./beacon.js";
@@ -35,7 +35,7 @@ export class Transport {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private deadline = 0;
   private hold = 0;
-  private inflight: Promise<void> | null = null;
+  private pending: Promise<void> | null = null;
   private beaconing = false;
   private attempt = 0;
   private paused = false;
@@ -217,7 +217,7 @@ export class Transport {
       this.schedule(this.hold - now);
       return Promise.resolve();
     }
-    if (this.inflight) return this.inflight;
+    if (this.pending) return this.pending;
     const task = acquire(this.config.producer, async () => {
       while (!this.paused && !this.closed && Date.now() >= this.hold) {
         const progressed = await this.step(seal);
@@ -230,16 +230,16 @@ export class Transport {
         }
       })
       .finally(() => {
-        this.inflight = null;
+        this.pending = null;
       });
-    this.inflight = task;
+    this.pending = task;
     return task;
   }
 
   async flush(): Promise<void> {
     if (this.closed || this.paused) return;
-    if (this.inflight) {
-      await this.inflight;
+    if (this.pending) {
+      await this.pending;
       if (this.attempt > 0 || this.paused || this.closed) return;
     }
     const now = Date.now();
@@ -253,7 +253,7 @@ export class Transport {
 
   beacon(unloading = true): void {
     if (this.closed || this.paused || this.beaconing) return;
-    if (!unloading && this.inflight !== null) return;
+    if (!unloading && this.pending !== null) return;
     this.beaconing = true;
     void dispatch(this.ring, {
       endpoint: this.config.endpoint,

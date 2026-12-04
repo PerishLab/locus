@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 #[derive(clap::Args)]
-pub(crate) struct Args {
+pub(crate) struct Request {
     #[arg(
         long,
         env = "LOCUS_API",
@@ -32,7 +32,7 @@ pub(crate) struct Args {
     group: Option<String>,
 }
 
-pub(crate) fn execute(args: Args) -> ExitCode {
+pub(crate) fn execute(args: Request) -> ExitCode {
     match read(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -42,7 +42,7 @@ pub(crate) fn execute(args: Args) -> ExitCode {
     }
 }
 
-fn read(args: Args) -> Result<(), String> {
+fn read(args: Request) -> Result<(), String> {
     let mut api = crate::transport::reader(&args.api)?;
     let token = args.credentials.resolve(&api)?;
     api.path_segments_mut()

@@ -2,14 +2,14 @@ use super::model::{Fact, Pairing, Side};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-struct Pair {
+struct Sides {
     before: u64,
     after: u64,
 }
 
 #[derive(Default)]
 pub(super) struct Pairs {
-    entries: BTreeMap<(String, Option<String>, String), Pair>,
+    entries: BTreeMap<(String, Option<String>, String), Sides>,
 }
 
 impl Pairs {

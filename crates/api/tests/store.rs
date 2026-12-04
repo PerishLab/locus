@@ -104,13 +104,13 @@ fn store(label: &str) -> Opened {
     let store = Segments::open(&path).expect("store");
     Opened {
         store,
-        _home: Temp(path),
+        _home: Root(path),
     }
 }
 
 struct Opened {
     store: Segments,
-    _home: Temp,
+    _home: Root,
 }
 
 impl std::ops::Deref for Opened {
@@ -120,9 +120,9 @@ impl std::ops::Deref for Opened {
     }
 }
 
-struct Temp(PathBuf);
+struct Root(PathBuf);
 
-impl Drop for Temp {
+impl Drop for Root {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }

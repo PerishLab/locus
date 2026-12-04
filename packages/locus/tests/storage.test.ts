@@ -142,26 +142,26 @@ describe("L1 ring buffer, L2 IndexedDB spool, rotation, TTL, and lock", () => {
     expect(mock.stores.get("locus:spool:dedupe-app")?.size ?? 0).toBe(0);
 
     const blocked = recorder(() => new Response(null, { status: 503 }));
-    const oldtab = new Locus({
+    const prior = new Locus({
       producer: "session-app",
       endpoint: "https://ingest.test/api/v1/atoms",
       fetcher: blocked.fetcher,
       database: mock.factory,
     });
-    oldtab.info("from-page-1");
+    prior.info("from-page-1");
     await new Promise((resolve) => setTimeout(resolve, 20));
-    await oldtab.close();
+    await prior.close();
 
     const recovered = recorder();
-    const newtab = new Locus({
+    const next = new Locus({
       producer: "session-app",
       endpoint: "https://ingest.test/api/v1/atoms",
       fetcher: recovered.fetcher,
       database: mock.factory,
     });
-    newtab.info("from-page-2");
-    await newtab.flush();
-    await newtab.close();
+    next.info("from-page-2");
+    await next.flush();
+    await next.close();
 
     expect(recovered.calls).toHaveLength(2);
     expect(recovered.calls[0].lines.map((l) => decode(l).payload?.message)).toEqual(["from-page-1"]);
@@ -188,7 +188,7 @@ describe("L1 ring buffer, L2 IndexedDB spool, rotation, TTL, and lock", () => {
     expect(calls).toHaveLength(1);
     expect(decode(calls[0].lines[0]).payload?.message).toBe("still-delivered");
 
-    const quotadb = mockdb({ quota: true });
+    const quotadb = mockdb({ full: true });
     const qrec = recorder();
     const qdiag: Diagnostic[] = [];
     const qlocus = new Locus({

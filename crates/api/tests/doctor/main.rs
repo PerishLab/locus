@@ -16,9 +16,9 @@ use std::thread;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-struct Temp(PathBuf);
+struct Root(PathBuf);
 
-impl Temp {
+impl Root {
     fn new(label: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "locus-api-doctor-{label}-{}-{}",
@@ -35,14 +35,14 @@ impl Temp {
     }
 }
 
-impl Drop for Temp {
+impl Drop for Root {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-fn healthy(label: &str) -> Temp {
-    let home = Temp::new(label);
+fn healthy(label: &str) -> Root {
+    let home = Root::new(label);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let columns = runtime
         .block_on(Columns::open(home.path(), runtime.handle().clone()))
@@ -64,8 +64,8 @@ fn offline() -> SocketAddr {
     listener.local_addr().expect("address")
 }
 
-fn online() -> (SocketAddr, Temp) {
-    let home = Temp::new("served");
+fn online() -> (SocketAddr, Root) {
+    let home = Root::new("served");
     let store: Arc<dyn Store> = Arc::new(Segments::open(home.path().join("store")).expect("store"));
     let registry = Arc::new(Registry::open(home.path().join("spools.json")).expect("registry"));
     let (sender, receiver) = mpsc::channel();

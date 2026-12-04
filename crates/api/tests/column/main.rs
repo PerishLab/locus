@@ -23,7 +23,7 @@ const FAR: u64 = u64::MAX / 2;
 
 struct Opened {
     _runtime: Runtime,
-    home: Temp,
+    home: Root,
     columns: Columns,
 }
 
@@ -193,7 +193,7 @@ fn atom(at: u64, index: u64) -> String {
     )
 }
 
-fn temp(label: &str) -> Temp {
+fn temp(label: &str) -> Root {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -203,19 +203,19 @@ fn temp(label: &str) -> Temp {
         std::process::id()
     ));
     fs::create_dir_all(&path).expect("temp");
-    Temp(path)
+    Root(path)
 }
 
-struct Temp(PathBuf);
+struct Root(PathBuf);
 
-impl std::ops::Deref for Temp {
+impl std::ops::Deref for Root {
     type Target = PathBuf;
     fn deref(&self) -> &PathBuf {
         &self.0
     }
 }
 
-impl Drop for Temp {
+impl Drop for Root {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
