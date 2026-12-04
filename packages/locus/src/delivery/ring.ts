@@ -1,4 +1,4 @@
-import type { Entry, Payload } from "../types.js";
+import type { Entry, Payload } from "../schema.js";
 import { measure } from "../wire/encode.js";
 
 export const limit = 256;
@@ -100,16 +100,16 @@ export class Ring {
     return payload;
   }
 
-  peek(maxbytes = chunk, maxlines = count): Payload | null {
+  peek(budget = chunk, lines = count): Payload | null {
     const source = this.pinned !== null ? this.pinned.entries : this.items;
     if (source.length === 0) return null;
     const picked: Entry[] = [];
-    let bytes = 0;
+    let size = 0;
     for (const item of source) {
-      if (picked.length >= maxlines) break;
-      if (picked.length > 0 && bytes + item.bytes > maxbytes) break;
+      if (picked.length >= lines) break;
+      if (picked.length > 0 && size + item.bytes > budget) break;
       picked.push(item);
-      bytes += item.bytes;
+      size += item.bytes;
     }
     if (picked.length === 0) return null;
     return build(picked);

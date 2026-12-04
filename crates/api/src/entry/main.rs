@@ -7,7 +7,7 @@ mod producers;
 use clap::{Args, Parser, Subcommand};
 use locus_api::access::Readers;
 use locus_api::column::Columns;
-use locus_api::drain::Drain;
+use locus_api::drain::Intake;
 use locus_api::registry::Registry;
 use locus_api::retention::Retention;
 use locus_api::server::{self, Shared};
@@ -174,7 +174,7 @@ fn run(serve: Serve) -> Result<(), String> {
     let retention = Retention::read(&home)?;
     let readers = Readers::read(&home)?;
     let work = cycle::Cycle {
-        drain: Drain::new(store.clone(), home.join("rejected"), registry.clone()),
+        drain: Intake::new(store.clone(), home.join("rejected"), registry.clone()),
         store: store.clone(),
         retention,
         observer,

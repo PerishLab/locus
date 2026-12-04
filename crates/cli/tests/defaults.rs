@@ -85,7 +85,7 @@ threshold = { above = 1 }
 }
 
 #[test]
-fn remapped() {
+fn mapping() {
     let config = r#"
 version = 1
 

@@ -177,7 +177,7 @@ impl Quality {
 
     pub fn finish(self, diagnostics: bool, legacy: u64, retained: Option<u64>) -> Report {
         let ids: BTreeSet<_> = self.ids.into_keys().collect();
-        let readback = Readback {
+        let check = Readback {
             matched: ids.intersection(&self.accepted).count(),
             pending: self.accepted.difference(&ids).count(),
             unexplained: ids.difference(&self.accepted).count(),
@@ -232,7 +232,7 @@ impl Quality {
             tools: self.pairs.finish(),
             classes: self.classes,
             outcomes: diagnostics.then_some(self.outcomes),
-            readback: diagnostics.then_some(readback),
+            check: diagnostics.then_some(check),
             legacy,
             unscoped: self.unscoped,
             retained,

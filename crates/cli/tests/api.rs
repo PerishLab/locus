@@ -5,7 +5,7 @@ use fixture::{CONFIG, Root, TIMED, stub};
 use locus::reporter;
 use locus::{Candidate, Config, Context, Engine, Policy, Role};
 use locus_api::access::{self, Readers};
-use locus_api::drain::Drain;
+use locus_api::drain::Intake;
 use locus_api::registry::Registry;
 use locus_api::retention::Retention;
 use locus_api::server::{self, Shared};
@@ -178,7 +178,7 @@ fn guarded(retention: Retention, readers: Readers) -> Served {
     let store: Arc<dyn Store> = Arc::new(Segments::open(home.path().join("store")).expect("store"));
     let registry = Arc::new(Registry::open(home.path().join("spools.json")).expect("registry"));
     registry.enroll("concord", &spool).expect("enroll");
-    Drain::new(
+    Intake::new(
         store.clone(),
         home.path().join("rejected"),
         registry.clone(),

@@ -9,7 +9,7 @@ pub(super) struct Worker(Arc<Pump>);
 
 enum Mode {
     Local,
-    Helper(PathBuf),
+    Sender(PathBuf),
     Direct(Route),
 }
 
@@ -30,7 +30,7 @@ struct State {
 impl Worker {
     pub(super) fn new(directory: PathBuf, sender: Option<PathBuf>) -> Self {
         let mode = match sender {
-            Some(path) => Mode::Helper(path),
+            Some(path) => Mode::Sender(path),
             None => Mode::Local,
         };
         Self(Arc::new(Pump {
@@ -68,7 +68,7 @@ impl Worker {
             }
             state.result.take()
         };
-        if !matches!(self.0.mode, Mode::Helper(_))
+        if !matches!(self.0.mode, Mode::Sender(_))
             && let Some(result) = result
         {
             let _ = result.recv_timeout(Duration::from_millis(300));
@@ -146,7 +146,7 @@ impl Pump {
     fn launch(self: &Arc<Self>, state: &mut State) -> Result<(), String> {
         let (done, result) = channel();
         match &self.mode {
-            Mode::Helper(path) => {
+            Mode::Sender(path) => {
                 launcher::spawn(path, &self.directory, done)
                     .map_err(|_| "cannot start configured HTTPS sender")?;
             }

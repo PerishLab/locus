@@ -1,7 +1,7 @@
 #[cfg(unix)]
 #[test]
 fn process() {
-    use locus_derivation::locus::{Candidate, Config, Context, Engine, Policy, reporter::Spec};
+    use locus_derivation::locus::{Candidate, Config, Engine, Frame, Policy, reporter::Spec};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
@@ -15,7 +15,7 @@ fn process() {
         .unwrap();
         engine
             .append(
-                &Context::empty(),
+                &Frame::empty(),
                 Candidate::event(serde_json::json!({"fixture":true})),
             )
             .unwrap();

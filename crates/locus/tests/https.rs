@@ -46,7 +46,7 @@ fn encoding() {
 
 #[cfg(unix)]
 #[test]
-fn helper() {
+fn sender() {
     use std::fs::{self, Permissions};
     use std::os::unix::fs::{PermissionsExt, symlink};
     let root = tempfile::tempdir().unwrap();

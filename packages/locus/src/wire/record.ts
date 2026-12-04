@@ -1,4 +1,4 @@
-import type { Atom, Choice, Diagnostic, Edge, Frame, Metric } from "../types.js";
+import type { Atom, Choice, Diagnostic, Edge, Frame, Metric } from "../schema.js";
 
 function valid(kind: unknown): kind is Metric["kind"] {
   return kind === "counter" || kind === "gauge";
@@ -18,7 +18,7 @@ function reserved(key: string): boolean {
   return key.startsWith("locus.");
 }
 
-function checklabels(labels: unknown): boolean {
+function labeled(labels: unknown): boolean {
   if (labels === undefined) return true;
   if (typeof labels !== "object" || labels === null || Array.isArray(labels)) return false;
   for (const [key, value] of Object.entries(labels as Record<string, unknown>)) {
@@ -81,7 +81,7 @@ export function admit(sample: Metric, report: (diagnostic: Diagnostic) => void):
     report({ code: "metric.invalid", message: "metric epoch must be a nonempty string or safe integer" });
     return false;
   }
-  if (!checklabels(sample.labels)) {
+  if (!labeled(sample.labels)) {
     report({ code: "metric.invalid", message: "metric labels must map nonempty keys to strings" });
     return false;
   }

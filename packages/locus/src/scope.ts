@@ -1,5 +1,5 @@
 import type { AsyncLocalStorage } from "node:async_hooks";
-import type { Frame } from "./types.js";
+import type { Frame } from "./schema.js";
 
 type Storage = AsyncLocalStorage<Frame>;
 

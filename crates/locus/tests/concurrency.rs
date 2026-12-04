@@ -1,6 +1,6 @@
 use locus::generator;
 use locus::reporter;
-use locus::{Candidate, Config, Context, Engine, Policy, Role};
+use locus::{Candidate, Config, Engine, Frame, Policy, Role};
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
@@ -31,7 +31,7 @@ fn concurrency() {
                 barrier.wait();
                 engine
                     .append(
-                        &Context::empty(),
+                        &Frame::empty(),
                         Candidate::event(json!({
                             "event": "concurrency",
                             "worker": worker,

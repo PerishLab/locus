@@ -1,8 +1,6 @@
 use locus::collector;
 use locus::reporter;
-use locus::{
-    Candidate, Config, Context, Engine, Hook, Key, Kind, Observation, Origin, Policy, Role,
-};
+use locus::{Candidate, Config, Engine, Frame, Hook, Key, Kind, Observation, Origin, Policy, Role};
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
@@ -142,7 +140,7 @@ fn invalid() {
         Engine::bootstrap(Config::new(policy).hook(hook.clone())).expect("bootstrap engine");
     let error = engine
         .append(
-            &Context::empty(),
+            &Frame::empty(),
             Candidate::event(json!({"event": "start"})).collect(target, "target"),
         )
         .expect_err("invalid collection must refuse");
@@ -171,7 +169,7 @@ fn record(label: &str, policy: Policy, candidate: Candidate) -> locus::Atom {
     let reporter = reporter::Spec::api("http://127.0.0.1:9", &spool);
     let engine = Engine::bootstrap(Config::new(policy.producer("concord").reporter(reporter)))
         .expect("bootstrap");
-    engine.append(&Context::empty(), candidate).expect("append");
+    engine.append(&Frame::empty(), candidate).expect("append");
     let text = fs::read_to_string(spool.join("active.jsonl")).expect("read");
     let atom = serde_json::from_str(text.trim()).expect("atom");
     fs::remove_dir_all(home).expect("cleanup");

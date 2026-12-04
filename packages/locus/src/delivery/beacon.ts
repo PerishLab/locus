@@ -1,4 +1,4 @@
-import type { Diagnostic, Fetcher, Payload } from "../types.js";
+import type { Diagnostic, Fetcher, Payload } from "../schema.js";
 import { compress } from "../wire/compress.js";
 import { digest } from "../wire/hash.js";
 import { chunk, type Ring } from "./ring.js";

@@ -202,10 +202,10 @@ describe("page lifecycle, disabled no-op, semantic transparency, and adapters", 
     const target = new EventTarget();
     const stop = capture(locus, target);
 
-    const errored = new Event("error") as Event & { error?: Error; filename?: string; lineno?: number };
+    const errored = new Event("error") as Event & { error?: Error; "filename"?: string; "lineno"?: number };
     errored.error = new Error("uncaught");
-    errored.filename = "app.ts";
-    errored.lineno = 12;
+    errored["filename"] = "app.ts";
+    errored["lineno"] = 12;
     target.dispatchEvent(errored);
 
     const rejected = new Event("unhandledrejection") as Event & { reason?: unknown };
@@ -242,18 +242,18 @@ describe("page lifecycle, disabled no-op, semantic transparency, and adapters", 
     await locus.flush();
     await locus.close();
 
-    const rawtext = calls.map((call) => call.text).join("");
-    expect(rawtext).not.toContain("super-secret-jwt");
-    expect(rawtext).not.toContain("super-secret-cookie");
-    expect(rawtext).not.toContain("code=c1");
-    expect(rawtext).not.toContain("token=t1");
-    expect(rawtext).not.toContain("state=s1");
-    expect(rawtext).not.toContain("secret=x");
-    expect(rawtext).not.toContain("password=p");
-    expect(rawtext).not.toContain("code_verifier=v");
-    expect(rawtext).not.toContain("user:pass");
-    expect(rawtext).not.toContain("frag=secret");
-    expect(rawtext).toContain("page=2");
+    const joined = calls.map((call) => call.text).join("");
+    expect(joined).not.toContain("super-secret-jwt");
+    expect(joined).not.toContain("super-secret-cookie");
+    expect(joined).not.toContain("code=c1");
+    expect(joined).not.toContain("token=t1");
+    expect(joined).not.toContain("state=s1");
+    expect(joined).not.toContain("secret=x");
+    expect(joined).not.toContain("password=p");
+    expect(joined).not.toContain("code_verifier=v");
+    expect(joined).not.toContain("user:pass");
+    expect(joined).not.toContain("frag=secret");
+    expect(joined).toContain("page=2");
 
     const atoms = calls.flatMap((call) => call.lines.map(decode));
     const faults = atoms.filter((a) => a.context["locus.schema"] === "locus.fault");

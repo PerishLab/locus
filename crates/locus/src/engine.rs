@@ -4,7 +4,7 @@ use crate::generator::{self, Generate};
 use crate::hook::{Adaptor, Diagnostic, Hook, Observation, Outcome, Status};
 use crate::policy::{Config, Policy};
 use crate::reporter::{self, Report};
-use crate::{Context, Error, Key, Role};
+use crate::{Error, Frame, Key, Role};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -84,7 +84,7 @@ impl Engine {
         })
     }
 
-    pub fn append(&self, context: &Context, mut candidate: Candidate) -> Result<Accepted, Error> {
+    pub fn append(&self, context: &Frame, mut candidate: Candidate) -> Result<Accepted, Error> {
         candidate.provenance = self.collect(&mut candidate)?;
         if candidate.payload.is_none() && candidate.needs.is_empty() {
             return Err(Error::record("candidate contains no fact"));
@@ -128,12 +128,12 @@ impl Engine {
         }
     }
 
-    pub fn fork(&self, frame: &Context) -> Result<Context, Error> {
+    pub fn fork(&self, frame: &Frame) -> Result<Frame, Error> {
         let parent = frame
             .read(&Role::span())
             .cloned()
             .ok_or_else(|| Error::context("fork requires a frame context carrying locus.span"))?;
-        let (trace, _) = self.resolve(&Context::empty(), &Role::trace(), None)?;
+        let (trace, _) = self.resolve(&Frame::empty(), &Role::trace(), None)?;
         Ok(frame.branch(trace, parent))
     }
 
@@ -195,7 +195,7 @@ impl Engine {
 
     fn resolve(
         &self,
-        context: &Context,
+        context: &Frame,
         role: &Role,
         explicit: Option<crate::Key>,
     ) -> Result<(crate::Key, Origin), Error> {

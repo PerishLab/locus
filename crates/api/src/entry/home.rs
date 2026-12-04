@@ -23,7 +23,7 @@ impl<'a> Home<'a> {
         match File::open(&path).and_then(|mut file| file.read_exact(&mut header)) {
             Ok(()) if &header == SQLITE => Check::new(
                 "estate",
-                Status::Ok,
+                Status::Pass,
                 format!("{} is a readable SQLite estate", path.display()),
                 None,
             ),
@@ -81,7 +81,7 @@ impl<'a> Home<'a> {
             ),
             Ok(_) => Check::new(
                 "column",
-                Status::Ok,
+                Status::Pass,
                 format!("{} is a writable directory", path.display()),
                 None,
             ),
@@ -128,7 +128,7 @@ impl<'a> Home<'a> {
                 if missing.is_empty() {
                     Check::new(
                         "spools",
-                        Status::Ok,
+                        Status::Pass,
                         format!("{} registers {} buffer(s)", path.display(), sources.len()),
                         None,
                     )
@@ -193,13 +193,13 @@ impl<'a> Home<'a> {
             Ok(retention) => match retention.declared() {
                 Some(days) => Check::new(
                     "config",
-                    Status::Ok,
+                    Status::Pass,
                     format!("{} keeps {days} day(s) of history{guard}", path.display()),
                     None,
                 ),
                 None if path.is_file() => Check::new(
                     "config",
-                    Status::Ok,
+                    Status::Pass,
                     format!(
                         "{} declares no retention; history is kept{guard}",
                         path.display()
@@ -208,7 +208,7 @@ impl<'a> Home<'a> {
                 ),
                 None => Check::new(
                     "config",
-                    Status::Ok,
+                    Status::Pass,
                     format!("{} is absent; history is kept{guard}", path.display()),
                     None,
                 ),

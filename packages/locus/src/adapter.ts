@@ -1,12 +1,12 @@
 import type { Locus } from "./locus.js";
-import type { Detail, Fetcher } from "./types.js";
+import type { Detail, Fetcher } from "./schema.js";
 import { sanitize } from "./wire/encode.js";
 
 type Failure = {
   error?: unknown;
   message?: string;
-  filename?: string;
-  lineno?: number;
+  "filename"?: string;
+  "lineno"?: number;
 };
 
 type Rejection = {
@@ -18,26 +18,28 @@ export function capture(locus: Locus, target?: EventTarget): () => void {
   if (!host || typeof host.addEventListener !== "function") {
     return () => undefined;
   }
-  const onerror = (event: Event) => {
+  const fault = (event: Event) => {
     const item = event as unknown as Failure;
     const detail: Detail = { source: "window.error" };
-    if (typeof item.filename === "string" && item.filename.length > 0) {
-      detail.file = item.filename;
+    const file = item["filename"];
+    const line = item["lineno"];
+    if (typeof file === "string" && file.length > 0) {
+      detail.file = file;
     }
-    if (typeof item.lineno === "number" && Number.isFinite(item.lineno)) {
-      detail.line = item.lineno;
+    if (typeof line === "number" && Number.isFinite(line)) {
+      detail.line = line;
     }
     locus.fault(item.error ?? item.message ?? "window error", detail);
   };
-  const onreject = (event: Event) => {
+  const reject = (event: Event) => {
     const item = event as unknown as Rejection;
     locus.fault(item.reason ?? "unhandled rejection", { source: "unhandledrejection" });
   };
-  host.addEventListener("error", onerror);
-  host.addEventListener("unhandledrejection", onreject);
+  host.addEventListener("error", fault);
+  host.addEventListener("unhandledrejection", reject);
   return () => {
-    host.removeEventListener("error", onerror);
-    host.removeEventListener("unhandledrejection", onreject);
+    host.removeEventListener("error", fault);
+    host.removeEventListener("unhandledrejection", reject);
   };
 }
 

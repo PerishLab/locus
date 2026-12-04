@@ -84,7 +84,7 @@ impl State {
         {
             self.seen(rule, value, at);
         } else {
-            self.unknown(proof.to.saturating_sub(1), &proof.quality);
+            self.lapse(proof.to.saturating_sub(1), &proof.quality);
         }
         self.evaluated = proof.to;
         self.proof = Some(proof.clone());
@@ -99,10 +99,10 @@ impl State {
     }
 
     pub fn stopped(&mut self, bound: u64) {
-        self.unknown(bound, "stopped");
+        self.lapse(bound, "stopped");
     }
 
-    fn unknown(&mut self, bound: u64, reason: &str) {
+    fn lapse(&mut self, bound: u64, reason: &str) {
         if self.evaluated != 0 {
             self.boundary = self.boundary.max(Some(bound));
         }

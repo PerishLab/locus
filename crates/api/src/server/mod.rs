@@ -101,7 +101,7 @@ pub enum Stream {
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-pub struct Params {
+pub struct Select {
     from: Option<u64>,
     to: Option<u64>,
     role: Option<String>,
@@ -109,7 +109,7 @@ pub struct Params {
     producer: Option<String>,
 }
 
-impl Params {
+impl Select {
     fn filter(self) -> Result<Filter, String> {
         let selector = match (self.role, self.key) {
             (Some(role), Some(key)) => Some((
@@ -176,11 +176,11 @@ async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
 
-#[utoipa::path(get, path = "/api/v1/atoms", params(Params), responses(Stream))]
+#[utoipa::path(get, path = "/api/v1/atoms", params(Select), responses(Stream))]
 async fn atoms(
     State(shared): State<Shared>,
     headers: HeaderMap,
-    Query(params): Query<Params>,
+    Query(params): Query<Select>,
 ) -> Response {
     if !admitted(&shared.readers, &headers) {
         let mut response = fault(

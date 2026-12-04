@@ -1,6 +1,6 @@
 use super::{codex::Event, outcome::Fault};
 use locus_derivation::locus::{
-    self, Candidate, Config, Context, Engine, Hook, Key, Observation, Policy, Role, Status,
+    self, Candidate, Config, Engine, Frame, Hook, Key, Observation, Policy, Role, Status,
 };
 use locus_derivation::quality::{Attempt, Buffer, Issue, Progress, Stage};
 use std::path::PathBuf;
@@ -152,7 +152,7 @@ fn collect(engine: &Engine, event: Event) -> Result<(), Issue> {
         candidate = bind(candidate, role, key)?;
     }
     engine
-        .append(&Context::empty(), candidate)
+        .append(&Frame::empty(), candidate)
         .map_err(|_| Fault::from("engine.append").issue(Stage::Accept))?;
     Ok(())
 }

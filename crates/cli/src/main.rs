@@ -29,7 +29,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     #[command(about = "Read authorized metric buckets with units and source evidence")]
-    Metric(metric::Args),
+    Metric(metric::Request),
     #[command(about = "Send pending HTTPS Atom batches and exit")]
     Deliver {
         #[arg(

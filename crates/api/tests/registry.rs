@@ -1,6 +1,6 @@
 use locus::reporter;
 use locus::{Candidate, Config, Context, Engine, Policy};
-use locus_api::drain::Drain;
+use locus_api::drain::Intake;
 use locus_api::registry::Registry;
 use locus_api::retention::Retention;
 use locus_api::server::{self, Shared};
@@ -52,7 +52,7 @@ fn drained() {
     let registry = Arc::new(Registry::open(home.join("spools.json")).expect("registry"));
     registry.enroll("concord", &spool).expect("enroll");
     let store: Arc<dyn Store> = Arc::new(Segments::open(home.join("store")).expect("store"));
-    Drain::new(store.clone(), home.join("rejected"), registry)
+    Intake::new(store.clone(), home.join("rejected"), registry)
         .cycle()
         .expect("cycle");
     let mut stored = 0;
@@ -119,7 +119,7 @@ fn emit(engine: &Engine, sequence: usize) {
         .expect("append");
 }
 
-fn temp(label: &str) -> Temp {
+fn temp(label: &str) -> Root {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -129,19 +129,19 @@ fn temp(label: &str) -> Temp {
         std::process::id()
     ));
     fs::create_dir_all(Path::new(&path)).expect("temp");
-    Temp(path)
+    Root(path)
 }
 
-struct Temp(PathBuf);
+struct Root(PathBuf);
 
-impl std::ops::Deref for Temp {
+impl std::ops::Deref for Root {
     type Target = PathBuf;
     fn deref(&self) -> &PathBuf {
         &self.0
     }
 }
 
-impl Drop for Temp {
+impl Drop for Root {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }

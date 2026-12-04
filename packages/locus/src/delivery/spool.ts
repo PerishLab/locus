@@ -1,6 +1,6 @@
-import type { Diagnostic, Entry, Payload, Segment } from "../types.js";
+import type { Diagnostic, Entry, Payload, Segment } from "../schema.js";
 import { measure } from "../wire/encode.js";
-import { drop, fits, maxbytes, maxlines, prune, ready, stamp, trim } from "./segments.js";
+import { drop, fits, limit, prune, ready, stamp, trim } from "./segments.js";
 
 const store = "segments";
 
@@ -119,7 +119,7 @@ export class Spool {
         last.bytes += entry.bytes;
         last.count += 1;
         stamp(last, this.session, entry.seq);
-        if (last.count >= maxlines || last.bytes >= maxbytes) last.sealed = true;
+        if (last.count >= limit.lines || last.bytes >= limit.bytes) last.sealed = true;
         object.put(last);
         rotated += trim(object, pruned.keep.slice(0, -1), { bytes: last.bytes, added: 1 });
       } else {
@@ -135,7 +135,7 @@ export class Spool {
           count: 1,
           lines: [entry.line],
           seqs: [entry.seq ?? 0],
-          sealed: entry.bytes >= maxbytes,
+          sealed: entry.bytes >= limit.bytes,
           marks,
         });
         rotated += trim(object, pruned.keep, { bytes: entry.bytes, added: 1 });

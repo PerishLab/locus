@@ -1,7 +1,7 @@
 use locus::generator;
 use locus::reporter;
 use locus::{
-    Candidate, Config, Context, Engine, Hook, Key, Kind, Observation, Origin, Policy, Role, Status,
+    Candidate, Config, Engine, Frame, Hook, Key, Kind, Observation, Origin, Policy, Role, Status,
 };
 use serde_json::json;
 use std::fs;
@@ -34,7 +34,7 @@ fn cascade() {
     let trace = Role::trace();
     let first = Key::new("trace-a").expect("key");
     let second = Key::new("trace-b").expect("key");
-    let root = Context::empty();
+    let root = Frame::empty();
 
     let accepted = engine
         .append(
@@ -82,10 +82,7 @@ fn random() {
         Engine::bootstrap(Config::new(Policy::default()).hook(hook.clone())).expect("bootstrap");
     let trace = Role::trace();
     let context = engine
-        .append(
-            &Context::empty(),
-            Candidate::context().ensure(trace.clone()),
-        )
+        .append(&Frame::empty(), Candidate::context().ensure(trace.clone()))
         .expect("append")
         .context();
     let key = context.read(&trace).expect("generated");
@@ -108,17 +105,11 @@ fn shared() {
     let second = Engine::bootstrap(Config::new(policy())).expect("second");
 
     let one = first
-        .append(
-            &Context::empty(),
-            Candidate::context().ensure(trace.clone()),
-        )
+        .append(&Frame::empty(), Candidate::context().ensure(trace.clone()))
         .expect("one")
         .context();
     let two = second
-        .append(
-            &Context::empty(),
-            Candidate::context().ensure(trace.clone()),
-        )
+        .append(&Frame::empty(), Candidate::context().ensure(trace.clone()))
         .expect("two")
         .context();
 
@@ -141,7 +132,7 @@ fn malformed() {
     let engine = Engine::bootstrap(Config::new(policy).hook(hook.clone())).expect("bootstrap");
 
     let error = engine
-        .append(&Context::empty(), Candidate::context().ensure(trace))
+        .append(&Frame::empty(), Candidate::context().ensure(trace))
         .expect_err("refuse");
     assert_eq!(error.kind(), &Kind::Generator);
     let seen = hook.take();
@@ -182,7 +173,7 @@ fn delivered() {
 
     engine
         .append(
-            &Context::empty(),
+            &Frame::empty(),
             Candidate::event(json!({"event": "cli.start"})).ensure(Role::trace()),
         )
         .expect("append");
@@ -209,12 +200,12 @@ fn failure() {
 
     let accepted = engine
         .append(
-            &Context::empty(),
+            &Frame::empty(),
             Candidate::event(json!({"event": "still-fact"})),
         )
         .expect("accepted");
 
-    assert_eq!(accepted.context(), Context::empty());
+    assert_eq!(accepted.context(), Frame::empty());
     let seen = hook.take();
     assert_eq!(report(&seen[0]).expect("outcome").status(), &Status::Failed);
     fs::remove_dir_all(home).expect("cleanup");
@@ -241,7 +232,7 @@ fn hook() {
         Engine::bootstrap(Config::new(Policy::default()).hook(Arc::new(Panic))).expect("bootstrap");
     engine
         .append(
-            &Context::empty(),
+            &Frame::empty(),
             Candidate::event(json!({"event": "accepted"})),
         )
         .expect("append");
@@ -254,7 +245,7 @@ fn source() {
         Engine::bootstrap(Config::new(Policy::default()).hook(hook.clone())).expect("bootstrap");
     locus::record!(
         &engine,
-        &Context::empty(),
+        &Frame::empty(),
         Candidate::event(json!({"event": "macro"})),
     )
     .expect("record");
@@ -273,7 +264,7 @@ fn source() {
 fn empty() {
     let engine = Engine::bootstrap(Config::new(Policy::default())).expect("bootstrap");
     let error = engine
-        .append(&Context::empty(), Candidate::context())
+        .append(&Frame::empty(), Candidate::context())
         .expect_err("refuse");
     assert_eq!(error.kind(), &Kind::Record);
 }

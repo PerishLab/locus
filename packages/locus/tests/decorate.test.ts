@@ -88,7 +88,7 @@ describe("decorators and wrappers", () => {
       return a * b;
     }
     const wrapped = locus.trace(multiply);
-    const asyncspan = locus.span("async.work", async (label: string) => {
+    const work = locus.span("async.work", async (label: string) => {
       await Promise.resolve();
       locus.info("inside " + label);
       return label.toUpperCase();
@@ -100,7 +100,7 @@ describe("decorators and wrappers", () => {
 
     expect(add(2, 3)).toBe(5);
     expect(wrapped(4, 5)).toBe(20);
-    const result = await locus.with({ route: "/orders", tenant: "t1" }, () => asyncspan("ok"));
+    const result = await locus.with({ route: "/orders", tenant: "t1" }, () => work("ok"));
     expect(result).toBe("OK");
     await expect(rejecting()).rejects.toThrow(TypeError);
 

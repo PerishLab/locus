@@ -126,7 +126,7 @@ pub fn trace(args: TokenStream, input: TokenStream) -> TokenStream {
     let body = function.block;
     let expose = binding.map(|name| {
         quote! {
-            let #name: ::std::option::Option<#sdk::Context> =
+            let #name: ::std::option::Option<#sdk::Frame> =
                 frame.as_ref().map(|(_, context)| context.clone());
         }
     });

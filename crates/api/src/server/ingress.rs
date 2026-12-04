@@ -1,5 +1,5 @@
 use super::identity::Authority;
-use super::{Params, RETAINED, health};
+use super::{RETAINED, Select, health};
 use crate::column::Columns;
 use crate::retention::{self, Retention};
 use crate::store::{Producer, Record};
@@ -182,7 +182,7 @@ fn inflate(body: &[u8]) -> Result<Vec<u8>, StatusCode> {
 
 async fn scan(
     State(gate): State<Gate>,
-    Query(params): Query<Params>,
+    Query(params): Query<Select>,
     headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
     let who = gate.reader(&headers).await?;

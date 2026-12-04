@@ -1,5 +1,5 @@
 use locus::reporter;
-use locus::{Candidate, Config, Context, Engine, Policy};
+use locus::{Candidate, Config, Engine, Frame, Policy};
 use radicula_lock::Mode;
 use serde_json::json;
 use std::fs::{self, OpenOptions};
@@ -25,10 +25,7 @@ fn held() {
         let (sender, receiver) = mpsc::channel();
         let writer = thread::spawn(move || {
             engine
-                .append(
-                    &Context::empty(),
-                    Candidate::event(json!({"event": "held"})),
-                )
+                .append(&Frame::empty(), Candidate::event(json!({"event": "held"})))
                 .expect("append");
             sender.send(()).expect("done");
         });
@@ -53,7 +50,7 @@ fn released() {
     for sequence in 0..3 {
         engine
             .append(
-                &Context::empty(),
+                &Frame::empty(),
                 Candidate::event(json!({"sequence": sequence})),
             )
             .expect("append");
@@ -72,7 +69,7 @@ fn closed() -> String {
     format!("http://{}", listener.local_addr().expect("address"))
 }
 
-fn temp(label: &str) -> Temp {
+fn temp(label: &str) -> Root {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -82,19 +79,19 @@ fn temp(label: &str) -> Temp {
         std::process::id()
     ));
     fs::create_dir_all(&path).expect("temp");
-    Temp(path)
+    Root(path)
 }
 
-struct Temp(PathBuf);
+struct Root(PathBuf);
 
-impl std::ops::Deref for Temp {
+impl std::ops::Deref for Root {
     type Target = PathBuf;
     fn deref(&self) -> &PathBuf {
         &self.0
     }
 }
 
-impl Drop for Temp {
+impl Drop for Root {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }

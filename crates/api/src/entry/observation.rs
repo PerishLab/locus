@@ -1,4 +1,4 @@
-use locus_derivation::locus::{self, Candidate, Config, Context, Engine, Policy, Role};
+use locus_derivation::locus::{self, Candidate, Config, Engine, Frame, Policy, Role};
 use plumb::observation::{Declaration, Run};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,7 +34,7 @@ pub(crate) fn start(command: &str) -> Option<Run> {
 
 pub(crate) struct Watch {
     engine: Engine,
-    context: Context,
+    context: Frame,
 }
 
 impl Watch {
@@ -45,12 +45,12 @@ impl Watch {
         isolate(built)
     }
 
-    pub(crate) fn view(&self) -> (&Engine, &Context) {
+    pub(crate) fn view(&self) -> (&Engine, &Frame) {
         (&self.engine, &self.context)
     }
 }
 
-pub(crate) fn note(view: Option<(&Engine, &Context)>, frame: Option<&Context>, payload: Value) {
+pub(crate) fn note(view: Option<(&Engine, &Frame)>, frame: Option<&Frame>, payload: Value) {
     if let (Some((engine, _)), Some(frame)) = (view, frame) {
         let _ = engine.append(frame, Candidate::event(payload));
     }
@@ -94,7 +94,7 @@ fn watch(buffer: PathBuf, settings: Settings) -> Result<Watch, String> {
         locus::Key::new("api.serve").map_err(|error| error.to_string())?,
     );
     let context = engine
-        .append(&Context::empty(), candidate)
+        .append(&Frame::empty(), candidate)
         .map_err(|error| error.to_string())?
         .context();
     Ok(Watch { engine, context })

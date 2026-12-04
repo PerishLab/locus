@@ -1,4 +1,4 @@
-import type { Atom, Detail } from "../types.js";
+import type { Atom, Detail } from "../schema.js";
 
 const encoder = new TextEncoder();
 

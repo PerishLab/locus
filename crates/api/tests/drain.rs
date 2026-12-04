@@ -1,6 +1,6 @@
 use locus::reporter;
 use locus::{Candidate, Config, Context, Engine, Policy};
-use locus_api::drain::Drain;
+use locus_api::drain::Intake;
 use locus_api::registry::Registry;
 use locus_api::store::{Filter, Segments, Store};
 use serde_json::{Value, json};
@@ -85,14 +85,14 @@ fn malformed() {
     assert_eq!(rejected, "{\"not\":\"an atom\"}\n");
 }
 
-fn setup(home: &Path, spool: &Spool) -> (Arc<dyn Store>, Drain) {
+fn setup(home: &Path, spool: &Spool) -> (Arc<dyn Store>, Intake) {
     drop(spool.engine());
     let registry = Arc::new(Registry::open(home.join("spools.json")).expect("registry"));
     registry.enroll("concord", &spool.0).expect("enroll");
     let store: Arc<dyn Store> = Arc::new(Segments::open(home.join("store")).expect("store"));
     (
         store.clone(),
-        Drain::new(store, home.join("rejected"), registry),
+        Intake::new(store, home.join("rejected"), registry),
     )
 }
 
@@ -148,7 +148,7 @@ fn stored(store: &dyn Store) -> Vec<Value> {
     lines
 }
 
-fn temp(label: &str) -> Temp {
+fn temp(label: &str) -> Root {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
@@ -156,19 +156,19 @@ fn temp(label: &str) -> Temp {
     let path =
         std::env::temp_dir().join(format!("locus-api-{label}-{}-{stamp}", std::process::id()));
     fs::create_dir_all(&path).expect("temp");
-    Temp(path)
+    Root(path)
 }
 
-struct Temp(PathBuf);
+struct Root(PathBuf);
 
-impl std::ops::Deref for Temp {
+impl std::ops::Deref for Root {
     type Target = PathBuf;
     fn deref(&self) -> &PathBuf {
         &self.0
     }
 }
 
-impl Drop for Temp {
+impl Drop for Root {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }

@@ -1,16 +1,16 @@
 use crate::observation::{Watch, note};
-use locus_api::drain::Drain;
+use locus_api::drain::Intake;
 use locus_api::retention::{self, Retention};
 use locus_api::store::Store;
-use locus_derivation::locus::{self, Context, Engine};
+use locus_derivation::locus::{self, Engine, Frame};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 
-type View<'a> = Option<(&'a Engine, &'a Context)>;
+type View<'a> = Option<(&'a Engine, &'a Frame)>;
 
 pub(crate) struct Cycle {
-    pub(crate) drain: Drain,
+    pub(crate) drain: Intake,
     pub(crate) store: Arc<dyn Store>,
     pub(crate) retention: Retention,
     pub(crate) observer: Option<Watch>,
@@ -45,7 +45,7 @@ pub(crate) fn migrate(
 }
 
 #[locus::trace(with = view, frame = frame, sdk = ::locus_derivation::locus)]
-fn drain(view: View<'_>, drain: &Drain) {
+fn drain(view: View<'_>, drain: &Intake) {
     let fact = match drain.cycle() {
         Ok(tally) => json!({
             "event": "api.drain",
