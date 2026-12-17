@@ -1,0 +1,78 @@
+import command
+import locus.spool
+import relay.send.send
+import write
+
+fn one(path: &[u8]) -> i64 {
+    early !send.ready(path) => write.error("no trust roots", write.invalid)
+    switch spool.attach(path) {
+        Result.err(error) => write.error("delivery failed", write.failed)
+        Result.ok(source) => drain(path, source)
+    }
+}
+
+fn take(path: &[u8], live: &var spool.Spool) -> Option<u8> {
+    let raw = List.filled(1048560, write.zero)
+    const n = live.peek(&var raw)
+    early n == 0 => Option.some(0)
+    const used = n.as<usize>()
+    early used == 0 || used >= raw.len() => Option.none
+    const rest = pick(raw[used - 1] == 10, 0, 1).as<usize>()
+    raw[used] = 10
+    const status = send.push(path, &raw[..used + rest])?
+    early status != 204 => Option.none
+    early !live.confirm() => Option.none
+    Option.some(1)
+}
+
+fn drain(path: &[u8], source: spool.Spool) -> i64 {
+    let live = source
+    let count: usize = 0
+    let more: u8 = 1
+    for step in 0..65536 {
+        early more != 1 => break
+        switch take(path, &var live) {
+            Option.none => {
+                more = 2
+            }
+            Option.some(unit) => {
+                count += unit.as<usize>()
+                more = unit
+            }
+        }
+    }
+    const closed = live.close()
+    early more == 2 || !closed => write.error("delivery failed", write.failed)
+    early count == 0 => write.done
+    confirm(path)
+}
+
+fn confirm(path: &[u8]) -> i64 {
+    let line = write.open()
+    line.raw(path)
+    line.text(": Atom(s) confirmed\n")
+    write.finish(&var line)
+}
+
+fn folder(flag: &[u8]) -> i64 {
+    let want: [u8; 16] = [0; 16]
+    const w = "--buffer".write(&var want, 0)
+    early flag != &want[..w] => write.invalid
+    let path: [u8; 512] = [0; 512]
+    switch command.word(3, &var path) {
+        Option.none => write.invalid
+        Option.some(size) => {
+            early size == 0 => write.invalid
+            one(&path[..size])
+        }
+    }
+}
+
+pub fn run(count: usize) -> i64 {
+    early count < 4 => write.error("deliver requires --buffer DIR", write.invalid)
+    let flag: [u8; 16] = [0; 16]
+    switch command.word(2, &var flag) {
+        Option.none => write.invalid
+        Option.some(n) => folder(&flag[..n])
+    }
+}

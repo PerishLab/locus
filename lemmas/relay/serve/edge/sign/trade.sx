@@ -1,0 +1,54 @@
+import relay.serve.edge.{grant, token}
+import relay.serve.edge.sign.wire
+import relay.serve.score.write
+import wenzi.json.tree
+
+const zero: u8 = 0
+
+pub view Trade {
+    pub site: wire.Site
+    pub permit: grant.Grant
+    pub proof: &[u8]
+}
+
+Trade : Copy {}
+
+fn field(name: Text, document: &tree.Document) -> Option<&[u8]> {
+    let data: [u8; 32] = [0; 32]
+    const end = name.write(&var data, 0)
+    Option.some(document.text(document.find(1, &data[..end])?))
+}
+
+Trade : Self {
+    pub fn send(self: Trade, code: &[u8], subject: &var [u8]) -> Option<token.Identity> {
+        let body: [u8; 8192] = [0; 8192]
+        let line = write.Line { data: &var body, size: 0, full: false }
+        self.site.form(&var line, code, &self.proof[43..])
+        early line.full => Option.none
+        let response = List.filled(65536, zero)
+        const size = self.permit.send(&line.data[..line.size], &var response)?
+        self.read(&response[..size], subject)
+    }
+    fn read(self: Trade, raw: &[u8], subject: &var [u8]) -> Option<token.Identity> {
+        let nodes: [tree.Node; 64] = [tree.blank(); 64]
+        let scratch: [u8; 1024] = [0; 1024]
+        const document = tree.parse(raw, &var nodes, &var scratch)
+        early !document.valid() => Option.none
+        const kind = field("token_type", &document)?
+        early kind != "Bearer" && kind != "bearer" => Option.none
+        self.check(field("id_token", &document)?, field("access_token", &document)?, subject)
+    }
+    fn check(self: Trade, identity: &[u8], access: &[u8], subject: &var [u8]) -> Option<token.Identity> {
+        const permit = self.permit
+        const site = self.site
+        const rules = token.Rules { origin: permit.origin, keys: permit.keys, now: permit.now, target: site.client, challenge: &self.proof[..43] }
+        const first = rules.check(identity, subject)?
+        let target: [u8; 8] = [0; 8]
+        const stop = "locus".write(&var target, 0)
+        const check = token.Rules { target: &target[..stop], challenge: &target[..0], ..rules }
+        let name: [u8; 2048] = [0; 2048]
+        const second = check.check(access, &var name)?
+        early !second.open || &subject[..first.size] != &name[..second.size] => Option.none
+        Option.some(token.Identity { end: pick(first.end < second.end, first.end, second.end), ..second })
+    }
+}

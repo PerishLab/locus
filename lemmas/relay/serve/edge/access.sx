@@ -1,0 +1,155 @@
+import enigma.hash
+import fs
+import locus.disk
+import relay.send.mark
+
+const width: usize = 32
+const limit: usize = 65536
+const zero: u8 = 0
+
+pub view Grant {
+    pub origin: &[u8]
+    pub subject: &[u8]
+    pub owner: &[u8]
+    pub write: bool
+}
+
+Grant : Copy {}
+
+fn clean(raw: &[u8]) -> bool {
+    early raw.len() == 0 || raw.len() > 2048 => false
+    for at in 0..raw.len() {
+        early raw[at] <= 32 || raw[at] == 127 => false
+    }
+    true
+}
+
+fn suffix(byte: u8) -> bool {
+    early byte == 63 || byte == 35 => true
+    byte == 64 || byte == 92
+}
+
+pub fn valid(raw: &[u8]) -> bool {
+    early !clean(raw) || raw.len() < 9 || raw[raw.len() - 1] == 47 => false
+    early &raw[..8] != "https://" && !(raw.len() > 17 && &raw[..17] == "http://127.0.0.1:") => false
+    early raw[8] == 47 || raw[8] == 58 => false
+    for index in 8..raw.len() {
+        const byte = raw[index]
+        early suffix(byte) => false
+    }
+    true
+}
+
+fn feed(state: &var hash.Hash, raw: &[u8]) {
+    const stop: [u8; 1] = [zero; 1]
+    state.update(raw)
+    state.update(&stop)
+}
+
+fn locate(data: &[u8], key: &[u8; 32]) -> usize {
+    for index in 0..data.len() / width {
+        const at = index * width
+        early &data[at..at + width] == &key[..width] => at
+    }
+    data.len()
+}
+
+fn replace(folder: &[u8], data: &[u8]) -> bool {
+    const stage = disk.path(folder, "access.stage")
+    const path = disk.path(folder, "access")
+    switch disk.file(&stage, true) {
+        Result.err(error) => false
+        Result.ok(file) => {
+            const saved = file.resize(0) && file.write(0, data) && file.sync()
+            early !file.close() || !saved => false
+            switch fs.rename(&stage, &path) {
+                Result.err(error) => false
+                Result.ok(done) => done == 0
+            }
+        }
+    }
+}
+
+view Entry {
+    folder: &[u8]
+    key: &[u8; 32]
+}
+
+Entry : Copy {}
+
+fn change(entry: Entry, grant: bool, data: &var [u8]) -> bool {
+    const path = disk.path(entry.folder, "access")
+    const size = switch disk.file(&path, true) {
+        Result.err(error) => limit + 1
+        Result.ok(file) => {
+            const count = file.size().as<usize>()
+            const loaded = count <= limit && count % width == 0 && file.read(0, &var data[..count])
+            early !file.close() || !loaded => false
+            count
+        }
+    }
+    early size > limit => false
+    const at = locate(&data[..size], entry.key)
+    early (at < size) == grant => true
+    early grant && size == limit => false
+    early grant => add(entry, &var data[..size + width])
+    remove(entry.folder, at, &var data[..size])
+}
+
+fn add(entry: Entry, data: &var [u8]) -> bool {
+    const start = data.len() - width
+    for index in 0..width {
+        data[start + index] = entry.key[index]
+    }
+    replace(entry.folder, &data)
+}
+
+fn remove(folder: &[u8], at: usize, data: &var [u8]) -> bool {
+    const end = data.len() - width
+    for index in 0..width {
+        data[at + index] = data[end + index]
+    }
+    replace(folder, &data[..end])
+}
+
+Grant : Self {
+    fn key(self: Grant) -> [u8; 32] {
+        let state = hash.Hash.start()
+        feed(&var state, self.origin)
+        feed(&var state, self.subject)
+        feed(&var state, self.owner)
+        const mode: [u8; 2] = [0, 1]
+        early self.write => state.finish()
+        state.update(&mode)
+        state.finish()
+    }
+    pub fn update(self: Grant, folder: &[u8], grant: bool) -> bool {
+        early folder.len() == 0 || folder.len() > 4000 => false
+        early !valid(self.origin) || !clean(self.subject) || !mark.valid(self.owner) => false
+        const path = disk.path(folder, "access.lock")
+        switch fs.lock(&path, fs.Lease.exclusive) {
+            Result.err(error) => false
+            Result.ok(lease) => {
+                let data = List.filled(limit, zero)
+                const key = self.key()
+                const saved = change(Entry { folder, key: &key }, grant, &var data)
+                fs.release(lease)
+                saved
+            }
+        }
+    }
+    pub fn admit(self: Grant, folder: &[u8]) -> bool {
+        const path = disk.path(folder, "access")
+        switch disk.file(&path, false) {
+            Result.err(error) => false
+            Result.ok(file) => {
+                const size = file.size().as<usize>()
+                let data = List.filled(limit, zero)
+                const loaded = size <= limit && size % width == 0 && file.read(0, &var data[..size])
+                early !file.close() || !loaded => false
+                const key = self.key()
+                locate(&data[..size], &key) < size
+            }
+        }
+    }
+}

@@ -1,0 +1,90 @@
+import locus.model.{role, seed}
+
+pub view Detail {
+    pub source: &[u8]
+    pub collections: &[u8]
+}
+
+Detail : Copy {}
+
+pub view Atom {
+    pub at: u64
+    pub producer: &[u8]
+    pub roles: &[u8]
+    pub choices: &[u8]
+    pub payload: &[u8]
+    pub detail: Detail
+}
+
+Atom : Copy {}
+
+view Line {
+    data: &var [u8]
+    end: usize
+}
+
+Line : Self {
+    fn text(self: &var Self, value: Text) {
+        self.end = value.write(self.data, self.end)
+    }
+    fn raw(self: &var Self, value: &[u8]) {
+        const end = self.end + value.len()
+        (&var self.data[self.end..end]).copy(value)
+        self.end = end
+    }
+    fn count(self: &var Self, value: u64) {
+        const ten: u64 = 10
+        const digit: u8 = 48
+        let number = value
+        let raw: [u8; 20] = [0; 20]
+        let index: usize = 20
+        loop {
+            index = index - 1
+            raw[index] = digit + (number % ten).as<u8>()
+            number = number / ten
+            early number == 0 => break
+        }
+        self.raw(&raw[index..20])
+    }
+    fn field(self: &var Self, name: Text, value: &[u8]) {
+        early value.len() == 0
+        self.text(name)
+        self.raw(value)
+    }
+    fn body(self: &var Self, item: Atom) {
+        self.text(",\"context\":")
+        self.raw(item.roles)
+        self.text(",\"choices\":")
+        self.raw(item.choices)
+        self.field(",\"payload\":", item.payload)
+        self.field(",\"source\":", item.detail.source)
+        self.field(",\"collections\":", item.detail.collections)
+        self.text("}")
+    }
+}
+
+Atom : Self {
+    pub fn encode(self: Self, keys: &var seed.Seed, into: &var [u8]) -> usize {
+        early self.producer.len() > 0 && !role.valid(self.producer) => 0
+        early self.payload.len() == 0 && self.choices == "[]" => 0
+        early self.roles.len() < 2 || self.choices.len() < 2 => 0
+        const size = self.roles.len() + self.choices.len() + self.producer.len()
+        early size + self.payload.len() + self.detail.source.len() + self.detail.collections.len() + 192 > into.len() => 0
+        let line = Line { data: into, end: 0 }
+        line.text("{\"at\":")
+        line.count(self.at)
+        line.text(",\"id\":\"")
+        early !keys.next(&var line.data[line.end..line.end + 32]) => 0
+        line.end += 32
+        line.text("\"")
+        line.field(",\"producer\":\"", self.producer)
+        early self.producer.len() == 0 => finish(&var line, self)
+        line.text("\"")
+        finish(&var line, self)
+    }
+}
+
+fn finish(line: &var Line, item: Atom) -> usize {
+    line.body(item)
+    line.end
+}

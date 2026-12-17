@@ -1,0 +1,66 @@
+import keel.space.model.{field, key, schema}
+
+pub const atoms: u16 = 1
+pub const parts: u16 = 2
+pub const book: u16 = 3
+pub const chunk: usize = 4096
+const wide: usize = 256
+const name: usize = 64
+
+fn text(width: usize) -> field.Spec {
+    field.Spec { kind: field.Kind.text.raw(), optional: false, width }
+}
+
+fn whole() -> field.Spec {
+    field.required(field.Kind.whole.raw())
+}
+
+fn time() -> field.Spec {
+    field.required(field.Kind.time.raw())
+}
+
+fn bytes() -> field.Spec {
+    field.Spec { kind: field.Kind.bytes.raw(), optional: false, width: chunk }
+}
+
+fn atom(base: schema.Schema) -> Option<schema.Schema> {
+    let out = base.resource(atoms, "atoms")?
+    out = out.field(atoms, "owner", text(name))?
+    out = out.field(atoms, "stamp", time())?
+    out = out.field(atoms, "rank", whole())?
+    out = out.field(atoms, "trail", text(wide))?
+    out = out.field(atoms, "size", whole())?
+    out = out.field(atoms, "parts", whole())?
+    const columns: [usize; 3] = [0, 1, 2]
+    out = out.primary(atoms, &columns)?
+    out.mark(key.Tag { table: atoms, code: 1 }, true, &columns)
+}
+
+fn part(base: schema.Schema) -> Option<schema.Schema> {
+    let out = base.resource(parts, "parts")?
+    out = out.field(parts, "owner", text(name))?
+    out = out.field(parts, "rank", whole())?
+    out = out.field(parts, "slot", whole())?
+    out = out.field(parts, "chunk", bytes())?
+    const columns: [usize; 3] = [0, 1, 2]
+    out = out.primary(parts, &columns)?
+    out.mark(key.Tag { table: parts, code: 1 }, true, &columns)
+}
+
+fn shelf(base: schema.Schema) -> Option<schema.Schema> {
+    let out = base.resource(book, "book")?
+    out = out.field(book, "owner", text(name))?
+    out = out.field(book, "path", text(chunk))?
+    const columns: [usize; 1] = [0]
+    out = out.primary(book, &columns)?
+    out.mark(key.Tag { table: book, code: 1 }, true, &columns)
+}
+
+pub fn model() -> Option<schema.Schema> {
+    let out = schema.open()
+    out = atom(out)?
+    out = part(out)?
+    out = shelf(out)?
+    early !out.valid() => Option.none
+    Option.some(out)
+}

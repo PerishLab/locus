@@ -1,0 +1,67 @@
+pub view Line {
+    pub data: &var [u8]
+    pub size: usize
+    pub full: bool
+}
+
+Line : Self {
+    pub fn name(self: &var Self, raw: &[u8]) {
+        early raw.len() == 0 => self.text("null")
+        self.quote(raw)
+    }
+    pub fn comma(self: &var Self, later: bool) {
+        early !later
+        self.byte(44)
+    }
+    pub fn byte(self: &var Self, value: u8) {
+        self.full = self.full || self.size >= self.data.len()
+        early self.full
+        self.data[self.size] = value
+        self.size += 1
+    }
+    pub fn text(self: &var Self, value: Text) {
+        let data: [u8; 128] = [0; 128]
+        const end = value.write(&var data, 0)
+        for index in 0..end {
+            self.byte(data[index])
+        }
+    }
+    pub fn quote(self: &var Self, raw: &[u8]) {
+        self.byte(34)
+        for index in 0..raw.len() {
+            const value = raw[index]
+            self.full = self.full || value < 32
+            self.escape(value)
+            self.byte(value)
+        }
+        self.byte(34)
+    }
+    fn escape(self: &var Self, value: u8) {
+        early value != 34 && value != 92
+        self.byte(92)
+    }
+    pub fn count(self: &var Self, value: u64) {
+        let scale: u64 = 1
+        loop {
+            early scale > value / 10 => break
+            scale = scale * 10
+        }
+        loop {
+            self.byte((value / scale % 10 + 48).as<u8>())
+            scale = scale / 10
+            early scale == 0 => break
+        }
+    }
+    pub fn mean(self: &var Self, sum: u64, count: u64) {
+        self.count(sum / count)
+        let rest = sum % count
+        early rest == 0
+        self.byte(46)
+        for index in 0..9 {
+            rest = rest * 10
+            self.byte((rest / count + 48).as<u8>())
+            rest = rest % count
+            early rest == 0 => break
+        }
+    }
+}

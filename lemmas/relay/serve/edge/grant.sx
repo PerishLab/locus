@@ -1,0 +1,135 @@
+import relay.serve.edge.{access, token}
+import relay.store.{join, load}
+import wangluo.client.{rest, uri}
+import wangluo.edge.{client, meter, session}
+import wangluo.trust.{chain, der, pem}
+import wangluo.wire.code
+import wenzi.json.tree
+
+const zero: u8 = 0
+
+pub view Grant {
+    pub origin: &[u8]
+    pub keys: &[u8]
+    pub folder: &[u8]
+    pub now: u64
+}
+
+Grant : Copy {}
+
+fn digit(value: u8) -> u8 {
+    early value < 10 => value + 48
+    value + 55
+}
+
+fn plain(value: u8) -> bool {
+    early value >= 65 && value <= 90 => true
+    early value >= 97 && value <= 122 => true
+    early value >= 48 && value <= 57 => true
+    value == 45 || value == 46 || value == 95
+}
+
+pub fn escape(raw: &[u8], data: &var [u8]) -> Option<usize> {
+    let at: usize = 0
+    for index in 0..raw.len() {
+        const byte = raw[index]
+        early at + 3 > data.len() => Option.none
+        data[at] = byte
+        at += 1
+        early plain(byte) => continue
+        data[at - 1] = 37
+        data[at] = digit(byte >> 4)
+        data[at + 1] = digit(byte & 15)
+        at += 2
+    }
+    Option.some(at)
+}
+
+fn form(flow: Flow) -> Option<usize> {
+    early flow.source.len() == 0 || flow.source.len() > 4096 => Option.none
+    const start = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&resource=locus&subject_token=".write(flow.target, 0)
+    const size = escape(flow.source, &var flow.target[start..])?
+    Option.some(start + size)
+}
+
+fn trade(live: &var session.Session, item: rest.Request, data: &var [u8]) -> Option<usize> {
+    let agent = rest.Agent.create()
+    const reply = (client.Agent { agent: &var agent }).exchange(live, item, data)
+    early reply.error != 0 || reply.status != 200 => Option.none
+    Option.some(reply.length)
+}
+
+view Flow {
+    source: &[u8]
+    target: &var [u8]
+}
+
+fn post(item: rest.Request, number: u16, flow: Flow) -> Option<usize> {
+    const path = join.leaf(flow.source, "roots.pem")?
+    let source = List.filled(1048577, zero)
+    const size = load.read(&path, &var source)?
+    early size >= source.len() => Option.none
+    let data = List.filled(size, zero)
+    let spans: [der.Span; 256] = [der.Span { start: 0, end: 0 }; 256]
+    const count = pem.decode(&source[..size], &var data, &var spans)?
+    const roots = chain.Bundle { data: &data, spans: &spans[..count] }
+    let protocol: [u8; 9] = [zero; 9]
+    const end = "http/1.1".write(&var protocol, 1)
+    protocol[0] = 8
+    const link = session.Link { host: item.host, port: number, alpn: &protocol[..end], roots, due: item.due }
+    switch session.Session.dial(link) {
+        Result.err(error) => Option.none
+        Result.ok(opened) => {
+            let live = opened
+            const result = trade(&var live, item, flow.target)
+            session.finish(live, item.due)
+            result
+        }
+    }
+}
+
+Grant : Self {
+    pub fn send(self: Grant, source: &[u8], target: &var [u8]) -> Option<usize> {
+        self.request(Flow { source, target })
+    }
+    fn request(self: Grant, flow: Flow) -> Option<usize> {
+        const origin = self.origin
+        const site = uri.parse(origin)
+        early !site.valid || origin.len() > 2048 => Option.none
+        let path: [u8; 2064] = [zero; 2064]
+        const suffix = &origin[site.path..]
+        (&var path[..suffix.len()]).copy(suffix)
+        const end = "/token".write(&var path, suffix.len())
+        let data: [u8; 64] = [zero; 64]
+        const size = "content-typeapplication/x-www-form-urlencoded".write(&var data, 0)
+        const spans: [code.Span; 1] = [code.Span { start: 0, end: 12, value: 12, stop: size }; 1]
+        const headers = code.Table { data: &data[..size], spans: &spans }
+        const method: [u8; 4] = [80, 79, 83, 84]
+        const item = rest.Request { method: &method, host: &origin[site.start..site.end], target: &path[..end], headers, body: flow.source, due: meter.Meter.delay(5000)? }
+        post(item, site.port, Flow { source: self.folder, target: flow.target })
+    }
+    fn verify(self: Grant, flow: Flow) -> Option<usize> {
+        let nodes: [tree.Node; 64] = [tree.blank(); 64]
+        let raw: [u8; 1024] = [zero; 1024]
+        const document = tree.parse(flow.source, &var nodes, &var raw)
+        early !document.valid() => Option.none
+        let key: [u8; 32] = [zero; 32]
+        const end = "access_token".write(&var key, 0)
+        const value = document.text(document.find(1, &key[..end])?)
+        let name: [u8; 8] = [zero; 8]
+        const size = "locus".write(&var name, 0)
+        const rules = token.Rules { origin: self.origin, target: &name[..size], challenge: &name[..0], keys: self.keys, now: self.now }
+        rules.read(value, flow.target)
+    }
+    pub fn admit(self: Grant, value: &[u8], owner: &[u8], write: bool) -> Option<bool> {
+        early value.len() <= 7 || &value[..7] != "Bearer " => Option.none
+        let body = List.filled(16384, zero)
+        const size = form(Flow { source: &value[7..], target: &var body })?
+        let response = List.filled(65536, zero)
+        const length = self.request(Flow { source: &body[..size], target: &var response })?
+        let subject: [u8; 2048] = [zero; 2048]
+        const used = self.verify(Flow { source: &response[..length], target: &var subject })?
+        const check = access.Grant { origin: self.origin, subject: &subject[..used], owner, write }
+        Option.some(check.admit(self.folder))
+    }
+}

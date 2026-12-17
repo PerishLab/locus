@@ -1,0 +1,27 @@
+import relay.store.{hold, store}
+import relay.when
+
+pub struct Policy {
+    pub days: u64
+}
+
+Policy : Copy {}
+
+pub fn days(days: u64) -> Policy {
+    Policy { days }
+}
+
+pub fn floor(policy: Policy, now: u64) -> u64 {
+    early policy.days == 0 => 0
+    const current = when.day(now)
+    early current < policy.days => 0
+    current - policy.days
+}
+
+Policy : Self {
+    pub fn apply(self: Policy, space: &var hold.Space, now: u64) -> u8 {
+        const bound = floor(self, now)
+        early bound == 0 => 0
+        (store.Gate { space }).retain(bound)
+    }
+}

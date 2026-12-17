@@ -1,0 +1,70 @@
+import relay.keep.book
+import relay.serve.select
+import relay.store.{admit, hold, join, load, store}
+import wenzi.json.tree
+
+pub fn open(folder: &[u8]) -> Option<hold.Space> {
+    const path = join.leaf(folder, "data.keel")?
+    switch load.size(&path) {
+        Option.some(size) => hold.open(folder)
+        Option.none => hold.mount(folder)
+    }
+}
+
+pub fn enroll(space: &var hold.Space, body: &[u8]) -> Option<u16> {
+    let nodes: [tree.Node; 16] = [tree.blank(); 16]
+    let scratch: [u8; 8192] = [0; 8192]
+    const document = tree.parse(body, &var nodes, &var scratch)
+    early !document.valid() => Option.none
+    let producer: [u8; 16] = [0; 16]
+    let path: [u8; 8] = [0; 8]
+    const a = "producer".write(&var producer, 0)
+    const b = "path".write(&var path, 0)
+    const owner = document.find(1, &producer[..a])?
+    const trail = document.find(1, &path[..b])?
+    const status = (book.Desk { space }).enroll(document.text(owner), document.text(trail))
+    early status != 0 => Option.none
+    Option.some(204)
+}
+
+pub fn query(space: &var hold.Space, target: &[u8], sink: &var [u8]) -> Option<usize> {
+    const window = select.read(target)?
+    const filter = admit.Filter { from: window.from, to: window.to, owner: window.part(target, 0), role: window.part(target, 1), key: window.part(target, 2) }
+    const result = (store.Gate { space }).read(filter, sink)
+    early result.status != 0 => Option.none
+    Option.some(result.used)
+}
+
+pub fn register(folder: &[u8], body: &[u8]) -> Option<u16> {
+    let space = open(folder)?
+    const status = enroll(&var space, body)
+    early !space.close() => Option.none
+    status
+}
+
+pub fn fetch(folder: &[u8], target: &[u8], sink: &var [u8]) -> Option<usize> {
+    let space = open(folder)?
+    const result = query(&var space, target, sink)
+    early !space.close() => Option.none
+    result
+}
+
+pub view Query {
+    pub folder: &[u8]
+    pub raw: &[u8]
+}
+
+Query : Self {
+    pub fn measure(self: Query, sink: &var [u8]) -> Option<usize> {
+        const raw = self.raw
+        const folder = self.folder
+        const window = select.measure(raw)?
+        let name: [u8; 16] = [0; 16]
+        const size = "metric.name".write(&var name, 0)
+        const filter = admit.Filter { from: window.from, to: window.to, owner: window.part(raw, 0), role: &name[..size], key: window.part(raw, 5) }
+        let space = open(folder)?
+        const result = (store.Gate { space: &var space }).read(filter, sink)
+        early !space.close() || result.status != 0 => Option.none
+        Option.some(result.used)
+    }
+}

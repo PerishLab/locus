@@ -1,0 +1,125 @@
+import relay.serve.score.{table, write}
+
+pub struct Span {
+    pub from: u64
+    pub to: u64
+    pub label: usize
+    pub counter: bool
+}
+
+Span : Copy {}
+
+struct Total {
+    samples: u64
+    terms: u64
+    sum: u64
+    conflict: bool
+    broken: bool
+    overflow: bool
+}
+
+fn previous(data: &table.Table, index: usize, event: table.Event) -> usize {
+    let at = index
+    loop {
+        early at == 0 => break index
+        at = at - 1
+        const prior = data.row(at)
+        early data.text(prior.label) != data.text(event.label) => continue
+        early data.text(prior.series) == data.text(event.series) => break at
+    }
+}
+
+fn evidence(line: &var write.Line, data: &table.Table, event: table.Event) {
+    line.text("{\"series\":")
+    line.quote(data.text(event.series))
+    line.text(",\"at\":")
+    line.count(event.at)
+    line.text(",\"id\":")
+    line.quote(data.text(event.name))
+    line.byte(125)
+}
+
+Total : Self {
+    fn valid(self: &Self) -> bool {
+        early self.terms == 0 || self.broken => false
+        !self.conflict && !self.overflow
+    }
+    fn compare(self: &var Self, data: &table.Table, prior: table.Event, event: table.Event) {
+        self.conflict = self.conflict || prior.value != event.value || data.text(prior.epoch) != data.text(event.epoch)
+    }
+    fn add(self: &var Self, value: u64) {
+        self.terms += 1
+        self.overflow = self.overflow || value > 18446744073709551615 - self.sum
+        early self.overflow
+        self.sum += value
+    }
+    fn change(self: &var Self, data: &table.Table, prior: table.Event, event: table.Event) {
+        const same = data.text(prior.epoch) == data.text(event.epoch)
+        early !same && prior.epoch != 0 && event.epoch != 0 => self.add(event.value)
+        early same && event.value >= prior.value => self.add(event.value - prior.value)
+        self.broken = true
+    }
+    fn state(self: &Self) -> Text {
+        early self.conflict => "conflict"
+        early self.broken => "discontinuous"
+        early self.overflow => "overflow"
+        early self.terms > 0 => "observed"
+        early self.samples > 0 => "baseline"
+        "missing"
+    }
+    fn finish(self: &Self, line: &var write.Line, counter: bool) {
+        line.text("],\"samples\":")
+        line.count(self.samples)
+        line.text(",\"quality\":\"")
+        line.text(self.state())
+        line.text("\",\"value\":")
+        early !self.valid() => line.text("null}")
+        line.mean(self.sum, pick(counter, 1, self.terms))
+        line.byte(125)
+    }
+}
+
+Span : Self {
+    fn record(self: Span, data: &table.Table, index: usize, total: &var Total) {
+        const event = data.row(index)
+        const last = previous(data, index, event)
+        early last == index && self.counter
+        const prior = data.row(last)
+        early last != index && prior.at == event.at => total.compare(data, prior, event)
+        early self.counter => total.change(data, prior, event)
+        total.add(event.value)
+    }
+    pub fn emit(self: Span, data: &table.Table, line: &var write.Line) {
+        line.text("{\"from\":")
+        line.count(self.from)
+        line.text(",\"to\":")
+        line.count(self.to)
+        line.text(",\"evidence\":[")
+        const total = self.collect(data, line)
+        total.finish(line, self.counter)
+    }
+    pub fn level(self: Span, data: &table.Table, above: u64) -> u64 {
+        let raw: [u8; 1] = [0; 1]
+        let line = write.Line { data: &var raw, size: 0, full: true }
+        const total = self.collect(data, &var line)
+        early !total.valid() => 0
+        const count = pick(self.counter, 1, total.terms)
+        const value = total.sum / count
+        early value > above || (value == above && total.sum % count != 0) => 2
+        1
+    }
+    fn collect(self: Span, data: &table.Table, line: &var write.Line) -> Total {
+        let total = Total { samples: 0, terms: 0, sum: 0, conflict: false, broken: false, overflow: false }
+        for index in 0..data.size {
+            const event = data.row(index)
+            early event.at < self.from => continue
+            early event.at >= self.to => break
+            early data.text(event.label) != data.text(self.label) => continue
+            line.comma(total.samples != 0)
+            evidence(line, data, event)
+            total.samples += 1
+            self.record(data, index, &var total)
+        }
+        total
+    }
+}

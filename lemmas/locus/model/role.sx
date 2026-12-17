@@ -1,0 +1,41 @@
+pub enum Origin: u8 {
+    supplied = 1
+    inherited = 2
+    generated = 3
+}
+
+Origin : Copy {}
+
+fn letter(value: u8) -> bool {
+    early value >= 65 && value <= 90 => true
+    early value >= 97 && value <= 122 => true
+    value >= 48 && value <= 57
+}
+
+fn mark(value: u8) -> bool {
+    early value >= 45 && value <= 47 => true
+    value == 95 || value == 58
+}
+
+pub fn valid(name: &[u8]) -> bool {
+    early name.len() == 0 || name.len() > 128 => false
+    for i in 0..name.len() {
+        early !letter(name[i]) && !mark(name[i]) => false
+    }
+    true
+}
+
+pub fn key(value: &[u8]) -> bool {
+    early value.len() == 0 || value.len() > 512 => false
+    for i in 0..value.len() {
+        early value[i] < 32 || value[i] == 127 => false
+        early i > 0 && value[i - 1] == 194 && value[i] < 160 => false
+    }
+    true
+}
+
+pub fn resolve(supplied: &[u8], inherited: &[u8]) -> Origin {
+    early supplied.len() > 0 => Origin.supplied
+    early inherited.len() > 0 => Origin.inherited
+    Origin.generated
+}

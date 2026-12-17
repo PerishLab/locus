@@ -1,0 +1,141 @@
+import enigma.verify.signature
+import relay.serve.select
+import wenzi.base
+import wenzi.json.tree
+
+const zero: u8 = 0
+
+pub view Rules {
+    pub origin: &[u8]
+    pub target: &[u8]
+    pub challenge: &[u8]
+    pub keys: &[u8]
+    pub now: u64
+}
+
+Rules : Copy {}
+
+view Fields {
+    document: tree.Document
+    root: usize
+}
+
+Fields : Copy {}
+
+Fields : Self {
+    fn get(self: Fields, name: Text) -> Option<usize> {
+        let data: [u8; 32] = [zero; 32]
+        const size = name.write(&var data, 0)
+        self.document.find(self.root, &data[..size])
+    }
+    fn text(self: Fields, name: Text) -> Option<&[u8]> {
+        const value = self.document.text(self.get(name)?)
+        early value.len() == 0 => Option.none
+        Option.some(value)
+    }
+    fn time(self: Fields, name: Text) -> Option<u64> {
+        select.number(self.document.raw(self.get(name)?))
+    }
+    fn match(self: Fields, key: &[u8]) -> Option<bool> {
+        early self.text("kid")? != key => Option.some(false)
+        early self.text("alg")? != "ES256" || self.text("use")? != "sig" => Option.none
+        early self.text("kty")? != "EC" || self.text("crv")? != "P-256" => Option.none
+        Option.some(true)
+    }
+    fn point(self: Fields, data: &var [u8]) -> Option<bool> {
+        data[0] = 4
+        early base.Format.web.decode(self.text("x")?, &var data[1..33])? != 32 => Option.none
+        early base.Format.web.decode(self.text("y")?, &var data[33..65])? != 32 => Option.none
+        Option.some(true)
+    }
+}
+
+fn pick(keys: &[u8], key: &[u8], data: &var [u8]) -> Option<bool> {
+    let nodes: [tree.Node; 128] = [tree.blank(); 128]
+    let raw: [u8; 4096] = [zero; 4096]
+    const document = tree.parse(keys, &var nodes, &var raw)
+    early !document.valid() => Option.none
+    const fields = Fields { document, root: 1 }
+    const list = fields.get("keys")?
+    let found = false
+    for index in 0..128 {
+        const root = switch document.item(list, index) {
+            Option.none => 0
+            Option.some(value) => value
+        }
+        early root == 0 => break
+        const entry = Fields { document, root }
+        early !entry.match(key)? => continue
+        early found => Option.none
+        found = entry.point(data)?
+    }
+    Option.some(found)
+}
+
+fn verify(head: &[u8], keys: &[u8], message: &[u8], code: &[u8]) -> Option<bool> {
+    let nodes: [tree.Node; 32] = [tree.blank(); 32]
+    let scratch: [u8; 512] = [zero; 512]
+    const document = tree.parse(head, &var nodes, &var scratch)
+    early !document.valid() => Option.none
+    const fields = Fields { document, root: 1 }
+    early fields.text("alg")? != "ES256" => Option.none
+    let point: [u8; 65] = [zero; 65]
+    early !pick(keys, fields.text("kid")?, &var point)? => Option.none
+    Option.some(signature.verify(&point, message, code))
+}
+
+fn dot(raw: &[u8], start: usize) -> Option<usize> {
+    for at in start..raw.len() {
+        early raw[at] == 46 => Option.some(at)
+    }
+    Option.none
+}
+
+pub struct Identity {
+    pub size: usize
+    pub end: u64
+    pub open: bool
+}
+
+fn scope(fields: Fields) -> bool {
+    switch fields.text("scope") {
+        Option.none => false
+        Option.some(raw) => raw == "openid"
+    }
+}
+
+Rules : Self {
+    fn claims(self: Rules, payload: &[u8], subject: &var [u8]) -> Option<Identity> {
+        let nodes: [tree.Node; 128] = [tree.blank(); 128]
+        let scratch: [u8; 4096] = [zero; 4096]
+        const document = tree.parse(payload, &var nodes, &var scratch)
+        early !document.valid() => Option.none
+        const fields = Fields { document, root: 1 }
+        early fields.text("iss")? != self.origin || fields.text("aud")? != self.target => Option.none
+        early fields.time("exp")? <= self.now || fields.time("iat")? > self.now => Option.none
+        early self.challenge.len() == 0 && fields.text("kind")? != "access" => Option.none
+        early self.challenge.len() != 0 && fields.text("nonce")? != self.challenge => Option.none
+        early self.challenge.len() != 0 && fields.text("kind")? != "id" => Option.none
+        const name = fields.text("sub")?
+        early name.len() == 0 || name.len() > subject.len() => Option.none
+        (&var subject[..name.len()]).copy(name)
+        Option.some(Identity { size: name.len(), end: fields.time("exp")?, open: scope(fields) })
+    }
+    pub fn read(self: Rules, raw: &[u8], subject: &var [u8]) -> Option<usize> {
+        const identity = self.check(raw, subject)?
+        Option.some(identity.size)
+    }
+    pub fn check(self: Rules, raw: &[u8], subject: &var [u8]) -> Option<Identity> {
+        early raw.len() > 16384 || self.keys.len() > 65536 => Option.none
+        const first = dot(raw, 0)?
+        const second = dot(raw, first + 1)?
+        let head: [u8; 1024] = [zero; 1024]
+        let body = List.filled(8192, zero)
+        let code: [u8; 64] = [zero; 64]
+        const size = base.Format.web.decode(&raw[..first], &var head)?
+        early base.Format.web.decode(&raw[second + 1..], &var code)? != 64 => Option.none
+        early !verify(&head[..size], self.keys, &raw[..second], &code)? => Option.none
+        const length = base.Format.web.decode(&raw[first + 1..second], &var body)?
+        self.claims(&body[..length], subject)
+    }
+}

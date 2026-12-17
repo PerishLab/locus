@@ -1,0 +1,34 @@
+const mask: u64 = 15
+const shift: u64 = 4
+const digit: u8 = 48
+const letter: u8 = 87
+
+pub struct Seed {
+    pub instance: u64
+    pub sequence: u64
+}
+
+Seed : Copy {}
+
+fn code(value: u8) -> u8 {
+    early value < 10 => digit + value
+    letter + value
+}
+
+fn half(value: u64, into: &var [u8]) {
+    let rest = value
+    for i in 0..16 {
+        into[15 - i] = code((rest & mask).as<u8>())
+        rest = rest >> shift
+    }
+}
+
+Seed : Self {
+    pub fn next(self: &var Self, into: &var [u8]) -> bool {
+        early into.len() < 32 || self.sequence == 0xffffffffffffffff => false
+        half(self.instance, &var into[..16])
+        half(self.sequence, &var into[16..32])
+        self.sequence += 1
+        true
+    }
+}

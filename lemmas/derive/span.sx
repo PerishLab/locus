@@ -1,0 +1,72 @@
+import atom
+import emit
+import line
+import wenzi.json.tree
+
+pub struct Report {
+    pub records: u64
+    pub matched: u64
+    pub rest: u64
+    pub lost: u64
+}
+
+Report : Copy {}
+
+fn enter(open: u64) -> u64 {
+    open + 1
+}
+
+fn leave(open: u64, report: &var Report) -> u64 {
+    early open != 0 => open - 1
+    report.lost += 1
+    0
+}
+
+fn step(body: &[u8], report: &var Report, open: u64) -> u64 {
+    let nodes: [tree.Node; 64] = [tree.blank(); 64]
+    let scratch: [u8; 256] = [0; 256]
+    switch atom.parse(body, &var nodes, &var scratch) {
+        Option.none => open
+        Option.some(item) => observe(item, report, open)
+    }
+}
+
+fn observe(item: atom.Atom, report: &var Report, open: u64) -> u64 {
+    report.records += 1
+    early item.edge == atom.Edge.none.raw() => open
+    report.matched += 1
+    early item.edge == atom.Edge.enter.raw() => enter(open)
+    leave(open, report)
+}
+
+pub fn run(bytes: &[u8], out: &var [u8]) -> Option<usize> {
+    let report = Report { records: 0, matched: 0, rest: 0, lost: 0 }
+    let open: u64 = 0
+    let at: usize = 0
+    for turn in 0..bytes.len() {
+        switch (line.Cursor { bytes, start: at }).walk() {
+            Option.none => break
+            Option.some(span) => {
+                at = span.end
+                const body = span.cut(bytes)
+                early body.len() == 0 => continue
+                open = step(body, &var report, open)
+            }
+        }
+    }
+    report.rest = open
+    let sink = emit.open(1024)
+    sink.text("{\"schema\":\"locus.span/v1\",\"kind\":\"summary\",\"records\":")
+    sink.count(report.records)
+    sink.text(",\"matched\":")
+    sink.count(report.matched)
+    sink.text(",\"rest\":")
+    sink.count(report.rest)
+    sink.text(",\"lost\":")
+    sink.count(report.lost)
+    sink.text("}\n")
+    const slice = sink.slice()
+    early slice.len() > out.len() => Option.none
+    (&var out[..slice.len()]).copy(slice)
+    Option.some(slice.len())
+}

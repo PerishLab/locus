@@ -1,0 +1,84 @@
+import relay.send.mark
+import relay.serve.select
+import wangluo.name.text
+import wenzi.deflate.gzip
+import wenzi.json.tree
+
+pub const compressed: usize = 262144
+pub const expanded: usize = 1048576
+
+pub view Batch {
+    pub owner: &[u8]
+    pub key: &[u8]
+    pub body: &[u8]
+}
+
+Batch : Copy {}
+
+fn matches(value: &[u8], name: Text) -> bool {
+    let raw: [u8; 16] = [0; 16]
+    const size = name.write(&var raw, 0)
+    text.equal(value, &raw[..size])
+}
+
+pub fn encoding(value: &[u8]) -> Option<bool> {
+    early matches(value, "identity") => Option.some(false)
+    early matches(value, "gzip") => Option.some(true)
+    Option.none
+}
+
+pub fn unpack(data: &[u8], output: &var [u8]) -> Result<usize, u16> {
+    early data.len() > compressed => Result.err(413)
+    early output.len() <= expanded => Result.err(500)
+    switch gzip.decompress(data, output, expanded + 1) {
+        Option.none => Result.err(400)
+        Option.some(size) => {
+            early size > expanded => Result.err(413)
+            Result.ok(size)
+        }
+    }
+}
+
+fn find(key: Text, document: &tree.Document) -> Option<usize> {
+    let raw: [u8; 16] = [0; 16]
+    const size = key.write(&var raw, 0)
+    document.find(1, &raw[..size])
+}
+
+fn check(line: &[u8], owner: &[u8]) -> Option<bool> {
+    let nodes: [tree.Node; 128] = [tree.blank(); 128]
+    let scratch: [u8; 4096] = [0; 4096]
+    const document = tree.parse(line, &var nodes, &var scratch)
+    early !document.valid() => Option.none
+    early document.text(find("producer", &document)?) != owner => Option.none
+    early document.text(find("id", &document)?).len() == 0 => Option.none
+    const time = select.number(document.raw(find("at", &document)?))?
+    Option.some(time > 0)
+}
+
+fn label(key: &[u8]) -> bool {
+    early key.len() == 0 || key.len() > 4096 => false
+    let present = false
+    for index in 0..key.len() {
+        early key[index] < 32 || key[index] >= 127 => false
+        present = present || key[index] != 32
+    }
+    present
+}
+
+Batch : Self {
+    pub fn count(self: Batch) -> Option<usize> {
+        early !mark.valid(self.owner) || !label(self.key) => Option.none
+        early self.body.len() == 0 || self.body.len() > expanded => Option.none
+        let at: usize = 0
+        let total: usize = 0
+        for index in 0..self.body.len() {
+            early self.body[index] != 10 => continue
+            early !check(&self.body[at..index], self.owner)? => Option.none
+            at = index + 1
+            total += 1
+        }
+        early at != self.body.len() => Option.none
+        Option.some(total)
+    }
+}

@@ -1,0 +1,274 @@
+import command
+import derive.{adapt, emit, look, query, score, span, tree}
+import process
+import relay.send.grab
+import write
+
+const blank: u8 = 0
+
+fn feed(into: &var [u8]) -> usize {
+    switch process.read(0, into) {
+        Result.ok(size) => size
+        Result.err(fault) => 0
+    }
+}
+
+fn dump(out: &[u8]) -> i64 {
+    write.out(out)
+}
+
+fn fill(out: &var [u8], size: Option<usize>) -> i64 {
+    switch size {
+        Option.none => write.error("output overflow", write.invalid)
+        Option.some(used) => dump(&out[..used])
+    }
+}
+
+fn tag(name: Text, into: &var [u8]) -> usize {
+    name.write(into, 0)
+}
+
+fn origin(into: &var [u8]) -> usize {
+    let want: [u8; 8] = [0; 8]
+    const n = tag("--api", &var want)
+    switch command.option(&want[..n]) {
+        Option.some(address) => {
+            const n = address.len()
+            early n > into.len() => 0
+            (&var into[..n]).copy(&address)
+            n
+        }
+        Option.none => {
+            switch command.look("LOCUS_API", into) {
+                Option.some(size) => size
+                Option.none => "http://127.0.0.1:43308".write(into, 0)
+            }
+        }
+    }
+}
+
+fn secret(into: &var [u8]) -> usize {
+    let want: [u8; 8] = [0; 8]
+    const n = tag("--token", &var want)
+    switch command.option(&want[..n]) {
+        Option.some(value) => {
+            const n = value.len()
+            early n > into.len() => 0
+            (&var into[..n]).copy(&value)
+            n
+        }
+        Option.none => {
+            switch command.look("LOCUS_API_TOKEN", into) {
+                Option.some(size) => size
+                Option.none => 0
+            }
+        }
+    }
+}
+
+pub fn ask(select: query.Select) -> i64 {
+    let base: [u8; 256] = [0; 256]
+    let token: [u8; 256] = [0; 256]
+    const n = origin(&var base)
+    const k = secret(&var token)
+    let raw = List.filled(1048576, blank)
+    let path: [u8; 16] = [0; 16]
+    const p = "/api/v1/atoms".write(&var path, 0)
+    const got = grab.fetch(&base[..n], &token[..k], &path[..p], &var raw)
+    early got.status == 0 => write.error("cannot reach API", write.invalid)
+    early got.status != 200 => write.refuse(got.status)
+    let output = List.filled(1048576, blank)
+    fill(&var output, query.run(&raw[..got.used], select, &var output))
+}
+
+pub fn held() -> i64 {
+    let raw = List.filled(1048576, blank)
+    const size = feed(&var raw)
+    let output = List.filled(65536, blank)
+    fill(&var output, span.run(&raw[..size], &var output))
+}
+
+pub fn forest(select: query.Select) -> i64 {
+    let raw = List.filled(1048576, blank)
+    const size = feed(&var raw)
+    let output = List.filled(65536, blank)
+    fill(&var output, tree.run(&raw[..size], select, &var output))
+}
+
+pub fn scan() -> i64 {
+    let raw = List.filled(1048576, blank)
+    const size = feed(&var raw)
+    let output = List.filled(1048576, blank)
+    fill(&var output, look.run(&raw[..size], &var output))
+}
+
+pub fn study() -> i64 {
+    scan()
+}
+
+fn seed() -> List<u8> {
+    List.filled(0, blank)
+}
+
+fn flag(name: Text) -> Option<List<u8>> {
+    let raw: [u8; 16] = [0; 16]
+    const n = name.write(&var raw, 0)
+    command.option(&raw[..n])
+}
+
+struct Pack {
+    producer: List<u8>
+    name: List<u8>
+    unit: List<u8>
+    kind: List<u8>
+}
+
+struct Bound {
+    from: List<u8>
+    to: List<u8>
+    step: List<u8>
+    group: List<u8>
+}
+
+Pack : Self {
+    fn load(self: Pack) -> Option<Pack> {
+        switch flag("--producer") {
+            Option.none => Option.none
+            Option.some(value) => Pack { producer: value, ..self }.next()
+        }
+    }
+    fn next(self: Pack) -> Option<Pack> {
+        switch flag("--name") {
+            Option.none => Option.none
+            Option.some(value) => Pack { name: value, ..self }.more()
+        }
+    }
+    fn more(self: Pack) -> Option<Pack> {
+        switch flag("--unit") {
+            Option.none => Option.none
+            Option.some(value) => Pack { unit: value, ..self }.done()
+        }
+    }
+    fn done(self: Pack) -> Option<Pack> {
+        switch flag("--kind") {
+            Option.none => Option.none
+            Option.some(value) => Option.some(Pack { kind: value, ..self })
+        }
+    }
+    fn ready(self: Pack) -> i64 {
+        let bound = Bound { from: seed(), to: seed(), step: seed(), group: seed() }
+        switch bound.load() {
+            Option.none => write.error("metric requires --from INSTANT --to INSTANT --step N", write.invalid)
+            Option.some(bound) => self.send(bound)
+        }
+    }
+    fn send(self: Pack, bound: Bound) -> i64 {
+        const ok = &self.kind == "gauge" || &self.kind == "counter"
+        early !ok => write.error("kind must be gauge or counter", write.invalid)
+        switch score.at(&bound.from) {
+            Option.none => write.error("invalid from instant", write.invalid)
+            Option.some(from) => self.over(bound, from)
+        }
+    }
+    fn over(self: Pack, bound: Bound, from: u64) -> i64 {
+        switch score.at(&bound.to) {
+            Option.none => write.error("invalid to instant", write.invalid)
+            Option.some(to) => self.span(bound, from, to)
+        }
+    }
+    fn span(self: Pack, bound: Bound, from: u64, to: u64) -> i64 {
+        switch score.at(&bound.step) {
+            Option.none => write.error("invalid step", write.invalid)
+            Option.some(step) => self.call(score.Span { from, to, step, group: &bound.group })
+        }
+    }
+    fn call(self: Pack, span: score.Span) -> i64 {
+        let base: [u8; 256] = [0; 256]
+        let token: [u8; 256] = [0; 256]
+        const n = origin(&var base)
+        const k = secret(&var token)
+        let route: [u8; 2048] = [0; 2048]
+        const query = score.Query { producer: &self.producer, name: &self.name, unit: &self.unit, kind: &self.kind }
+        switch query.path(span, &var route) {
+            Option.none => write.error("invalid metric descriptor or dimension", write.invalid)
+            Option.some(used) => (Wire { base: &base[..n], token: &token[..k], route: &route[..used] }).send()
+        }
+    }
+}
+
+Bound : Self {
+    fn load(self: Bound) -> Option<Bound> {
+        switch flag("--from") {
+            Option.none => Option.none
+            Option.some(value) => Bound { from: value, ..self }.next()
+        }
+    }
+    fn next(self: Bound) -> Option<Bound> {
+        switch flag("--to") {
+            Option.none => Option.none
+            Option.some(value) => Bound { to: value, ..self }.done()
+        }
+    }
+    fn done(self: Bound) -> Option<Bound> {
+        switch flag("--step") {
+            Option.none => Option.none
+            Option.some(value) => Bound { step: value, ..self }.hold()
+        }
+    }
+    fn hold(self: Bound) -> Option<Bound> {
+        switch flag("--group") {
+            Option.none => Option.some(self)
+            Option.some(group) => Option.some(Bound { group, ..self })
+        }
+    }
+}
+
+view Wire {
+    base: &[u8]
+    token: &[u8]
+    route: &[u8]
+}
+
+Wire : Self {
+    fn send(self: Wire) -> i64 {
+        let raw = List.filled(1048576, blank)
+        const got = grab.fetch(self.base, self.token, self.route, &var raw)
+        early got.status == 0 => write.error("cannot reach API", write.invalid)
+        early got.status != 200 => write.refuse(got.status)
+        let output = List.filled(1048576, blank)
+        switch score.take(&raw[..got.used], &var output) {
+            Option.none => write.error("invalid metric report", write.invalid)
+            Option.some(used) => dump(&output[..used])
+        }
+    }
+}
+
+pub fn gauge() -> i64 {
+    let pack = Pack { producer: seed(), name: seed(), unit: seed(), kind: seed() }
+    switch pack.load() {
+        Option.none => write.error("metric requires --producer NAME --name NAME --unit UNIT --kind KIND", write.invalid)
+        Option.some(pack) => pack.ready()
+    }
+}
+
+pub fn rank() -> i64 {
+    let raw = List.filled(1048576, blank)
+    const size = feed(&var raw)
+    let output = List.filled(65536, blank)
+    fill(&var output, emit.grade(&raw[..size], &var output))
+}
+
+pub fn hook() -> i64 {
+    let raw = List.filled(1048576, blank)
+    const size = feed(&var raw)
+    let want: [u8; 16] = [0; 16]
+    const n = tag("--buffer", &var want)
+    switch command.option(&want[..n]) {
+        Option.none => write.error("adapt requires --buffer DIR", write.invalid)
+        Option.some(folder) => {
+            adapt.keep(&raw[..size], &folder)
+            let output = List.filled(16, blank)
+            fill(&var output, adapt.run(&var output))
+        }
+    }
+}

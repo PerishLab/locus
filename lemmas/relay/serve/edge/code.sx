@@ -1,0 +1,22 @@
+pub fn reply(status: u16) -> Text {
+    early status == 204 => "HTTP/1.1 204 No Content\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"
+    early status == 400 => "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+    access(status)
+}
+
+fn access(status: u16) -> Text {
+    early status == 401 => "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+    early status == 403 => "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+    body(status)
+}
+
+fn body(status: u16) -> Text {
+    early status == 409 => "HTTP/1.1 409 Conflict\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+    early status == 413 => "HTTP/1.1 413 Content Too Large\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+    format(status)
+}
+
+fn format(status: u16) -> Text {
+    early status == 415 => "HTTP/1.1 415 Unsupported Media Type\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+    "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+}

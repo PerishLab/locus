@@ -1,0 +1,62 @@
+import relay.serve.route
+import wangluo.edge.server
+import wangluo.server.{policy, reader}
+
+const zero: u8 = 0
+
+fn read(folder: &[u8], target: &[u8], data: &var [u8]) -> Option<usize> {
+    early target == "/api/v1/atoms" => route.fetch(folder, &target[..0], data)
+    early target.len() < 14 || &target[..14] != "/api/v1/atoms?" => Option.none
+    route.fetch(folder, &target[14..], data)
+}
+
+pub view Peer {
+    pub link: &var server.Link
+}
+
+Peer : Self {
+    pub async fn body(self: &var Self, input: &var reader.Reader, data: &var [u8]) -> Result<usize, Fault> {
+        let used: usize = 0
+        loop {
+            early !input.advance() => break Result.err(Fault.fault)
+            const step = self.link.next(input).await?
+            early step == policy.Step.done.raw() => break Result.ok(used)
+            early step != policy.Step.data.raw() => break Result.err(Fault.denied)
+            const width = input.data().len()
+            early width == 0 || width > data.len() - used => break Result.err(Fault.full)
+            (&var data[used..used + width]).copy(input.data())
+            used += width
+        }
+    }
+    pub async fn answer(self: &var Self, value: Text) -> Result<usize, Fault> {
+        let data: [u8; 512] = [zero; 512]
+        const end = value.write(&var data, 0)
+        self.link.send(&data[..end]).await
+    }
+    async fn reject(self: &var Self) -> Result<usize, Fault> {
+        self.answer("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n").await
+    }
+    pub async fn register(self: &var Self, input: &var reader.Reader, folder: &[u8]) -> Result<usize, Fault> {
+        let data = List.filled(8192, zero)
+        const size = switch self.body(input, &var data).await {
+            Result.err(error) => 0
+            Result.ok(count) => count
+        }
+        early size == 0 => self.reject().await
+        switch route.register(folder, &data[..size]) {
+            Option.none => self.reject().await
+            Option.some(code) => self.answer("HTTP/1.1 204 No Content\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n").await
+        }
+    }
+    pub async fn query(self: &var Self, input: &reader.Reader, folder: &[u8]) -> Result<usize, Fault> {
+        let data = List.filled(1048576, zero)
+        switch read(folder, input.target(), &var data) {
+            Option.none => self.reject().await
+            Option.some(size) => {
+                const head = self.answer("HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/x-ndjson\r\n\r\n").await?
+                early size == 0 => Result.ok(head)
+                self.link.send(&data[..size]).await
+            }
+        }
+    }
+}

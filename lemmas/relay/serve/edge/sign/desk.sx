@@ -1,0 +1,86 @@
+import relay.serve.edge.{access, grant}
+import relay.serve.edge.sign.{book, trade, wire}
+import relay.serve.score.write
+
+pub struct Desk {
+    wait: book.Book
+    live: book.Book
+}
+
+pub view Visit {
+    pub site: wire.Site
+    pub permit: grant.Grant
+    pub fields: &[u8]
+}
+
+Visit : Copy {}
+
+pub fn open() -> Desk {
+    Desk { wait: book.open(), live: book.open() }
+}
+
+fn skip(raw: &[u8], start: usize, end: usize) -> usize {
+    let at = start
+    loop {
+        early at >= end || raw[at] != 32 => break at
+        at += 1
+    }
+}
+
+fn get(raw: &[u8], name: Text, mark: u8) -> Option<&[u8]> {
+    let key: [u8; 48] = [0; 48]
+    const size = name.write(&var key, 0)
+    let start: usize = 0
+    let found: usize = 0
+    let stop: usize = 0
+    for at in 0..raw.len() + 1 {
+        early at < raw.len() && raw[at] != mark => continue
+        const first = skip(raw, start, at)
+        start = at + 1
+        early first + size >= at || &raw[first..first + size] != &key[..size] => continue
+        early found != 0 => Option.none
+        found = first + size
+        stop = at
+    }
+    early found == 0 => Option.none
+    Option.some(&raw[found..stop])
+}
+
+fn session(raw: &[u8]) -> Option<&[u8]> {
+    get(raw, "__Host-locus-session=", 59)
+}
+
+Desk : Self {
+    pub fn admit(self: &Self, visit: Visit, owner: &[u8]) -> Option<bool> {
+        const permit = visit.permit
+        let name: [u8; 2048] = [0; 2048]
+        const size = self.live.read(session(visit.fields)?, permit.now, &var name)?
+        const check = access.Grant { origin: permit.origin, owner, subject: &name[..size], write: false }
+        Option.some(check.admit(permit.folder))
+    }
+    pub fn begin(self: &var Self, visit: Visit, line: &var write.Line) -> Option<bool> {
+        visit.site.begin(line, &var self.wait, visit.permit.now)
+    }
+    pub fn end(self: &var Self, visit: Visit) -> Option<usize> {
+        let name: [u8; 2048] = [0; 2048]
+        self.live.take(session(visit.fields)?, visit.permit.now, &var name)
+    }
+    pub fn finish(self: &var Self, visit: Visit, raw: &[u8], line: &var write.Line) -> Option<bool> {
+        const key = get(visit.fields, "__Host-locus-flow=", 59)?
+        early key != get(raw, "state=", 38)? => Option.none
+        const code = get(raw, "code=", 38)?
+        let proof: [u8; 86] = [0; 86]
+        const now = visit.permit.now
+        early self.wait.take(key, now, &var proof)? != 86 => Option.none
+        const task = trade.Trade { site: visit.site, permit: visit.permit, proof: &proof }
+        let name: [u8; 2048] = [0; 2048]
+        const identity = task.send(code, &var name)?
+        let next: [u8; 43] = [0; 43]
+        early !book.draw(&var next)? => Option.none
+        self.end(visit)
+        const span = book.Span { now, end: identity.end }
+        early !self.live.put(&next, &name[..identity.size], span)? => Option.none
+        wire.finish(&next, line, identity.end - now)
+        Option.some(!line.full)
+    }
+}

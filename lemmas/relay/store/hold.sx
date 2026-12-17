@@ -1,0 +1,124 @@
+import form
+import keel.{place, shape}
+import keel.root.engine.kernel
+import keel.root.journal.segment
+import keel.space.disk.{file, store}
+import keel.space.model.{field, key, query, record, schema, tuple}
+import save
+
+pub struct Space {
+    pub disk: store.Store
+    pub engine: kernel.Engine
+    pub model: schema.Schema
+}
+
+fn layout() -> store.Spec {
+    const width = shape.compact
+    store.Spec {
+        data: shape.Shape { sector: shape.grain, page: width, span: width * 256 },
+        log: shape.Shape { sector: shape.grain, page: width, span: width * 192 },
+    }
+}
+
+fn plan(model: store.Spec) -> kernel.Plan {
+    const pages = (model.log.span / model.log.page).as<u64>()
+    const slots: usize = 4
+    const cache = (model.data.span / model.data.page) / 4
+    kernel.Plan { cache, room: 512, slots, stride: pages / slots.as<u64>(), auto: 0, quota: 0 }
+}
+
+view Disk {
+    inner: &store.Store
+}
+
+Disk : Self {
+    fn engine(self: Disk) -> Option<kernel.Engine> {
+        const model = layout()
+        let data = place.open(model.data)?
+        let log = place.open(model.log)?
+        early self.inner.pull(&var data, &var log) != file.Status.none => Option.none
+        let report = kernel.empty()
+        plan(model).open(&var report, data, log)
+    }
+    fn ready(self: Disk) -> bool {
+        const model = layout()
+        let data = place.open(model.data)
+        switch data {
+            Option.none => false
+            Option.some(front) => self.mirror(front, model)
+        }
+    }
+    fn mirror(self: Disk, data: place.Place, model: store.Spec) -> bool {
+        let front = data
+        switch place.open(model.log) {
+            Option.none => false
+            Option.some(log) => {
+                let back = log
+                const mode = plan(model).format(&var front, &var back)
+                early mode != segment.Status.none.raw() => false
+                self.inner.mirror(&front, &back) == file.Status.none
+            }
+        }
+    }
+}
+
+fn abandon(disk: store.Store) -> Option<Space> {
+    disk.close()
+    Option.none
+}
+
+fn wrap(fresh: bool, disk: store.Store) -> Option<Space> {
+    early fresh && !(Disk { inner: &disk }).ready() => abandon(disk)
+    const model = form.model()?
+    const live = (Disk { inner: &disk }).engine()?
+    Option.some(Space { disk, engine: live, model })
+}
+
+pub fn mount(folder: &[u8]) -> Option<Space> {
+    switch store.mount(folder, layout()) {
+        Result.err(code) => Option.none
+        Result.ok(disk) => wrap(true, disk)
+    }
+}
+
+pub fn open(folder: &[u8]) -> Option<Space> {
+    switch store.open(folder, layout()) {
+        Result.err(code) => Option.none
+        Result.ok(disk) => wrap(false, disk)
+    }
+}
+
+Space : Self {
+    fn commit(self: &var Self, status: u8) -> u8 {
+        early status != field.Status.none.raw() && status != field.Status.taken.raw() => status
+        early self.disk.mirror(&self.engine.store.disk, &self.engine.log) != file.Status.none => field.Status.fault.raw()
+        early self.disk.data.push(&var self.engine.store.disk) != file.Status.none => field.Status.fault.raw()
+        early self.disk.log.push(&var self.engine.log) != file.Status.none => field.Status.fault.raw()
+        early self.disk.sync() != file.Status.none => field.Status.fault.raw()
+        status
+    }
+    pub fn insert(self: &var Self, table: u16, row: &record.Record) -> u8 {
+        const status = save.insert(&var self.engine, &self.model, table, row)
+        early table == form.parts => status
+        self.commit(status)
+    }
+    pub fn delete(self: &var Self, table: u16, primary: &tuple.Tuple) -> u8 {
+        const status = save.delete(&var self.engine, &self.model, table, primary)
+        self.commit(status)
+    }
+    pub fn find(self: &var Self, table: u16, primary: &tuple.Tuple) -> query.Fetch {
+        query.lookup(table, 0).get(&self.model, primary, &var self.engine)
+    }
+    pub fn scan(self: &Self, tag: key.Tag) -> Option<query.Query> {
+        query.open(tag, &self.model)
+    }
+    pub fn run(self: &var Self, scan: &query.Query) -> query.Page {
+        scan.run(&self.model, &var self.engine)
+    }
+    pub fn row(self: &Self, page: &query.Page, table: u16, spot: usize) -> Option<record.Record> {
+        page.at(&self.model, table, spot)
+    }
+    pub fn close(self: Self) -> bool {
+        self.disk.close() == file.Status.none
+    }
+}

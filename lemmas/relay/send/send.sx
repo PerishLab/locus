@@ -1,0 +1,112 @@
+import bind
+import head
+import relay.store.{join, load}
+import root
+import wangluo.client.{rest, uri}
+import wangluo.edge.{client, meter, session}
+import wangluo.trust.{chain, der}
+import wangluo.wire.code
+import wenzi.deflate.gzip
+
+const blank: u8 = 0
+
+view Fill {
+    from: &[u8]
+    sink: &var [u8]
+}
+
+Fill : Self {
+    fn bearer(self: Fill) -> Option<usize> {
+        const prefix: [u8; 7] = [66, 101, 97, 114, 101, 114, 32]
+        early self.sink.len() < prefix.len() + self.from.len() => Option.none
+        (&var self.sink[..prefix.len()]).copy(&prefix)
+        (&var self.sink[prefix.len()..prefix.len() + self.from.len()]).copy(self.from)
+        Option.some(prefix.len() + self.from.len())
+    }
+    fn identity(self: Fill) -> Option<usize> {
+        head.key(self.from, self.sink)
+    }
+    fn zip(self: Fill) -> Option<usize> {
+        gzip.compress(self.from, self.sink)
+    }
+    fn path(self: Fill) -> Option<usize> {
+        const prefix = "/api/v1/atoms?producer="
+        const start = prefix.write(self.sink, 0)
+        early start + self.from.len() > self.sink.len() => Option.none
+        (&var self.sink[start..start + self.from.len()]).copy(self.from)
+        Option.some(start + self.from.len())
+    }
+}
+
+view Ship {
+    route: &bind.Route
+    roots: chain.Bundle
+}
+
+Ship : Copy {}
+
+fn post(ship: Ship, packed: &[u8]) -> Option<u16> {
+    const due = meter.Meter.delay(30000)?
+    const route = ship.route
+    const parsed = uri.parse(&route.endpoint)
+    early !parsed.valid => Option.none
+    const host = &route.endpoint[parsed.start..parsed.end]
+    let proto: [u8; 9] = [0; 9]
+    const size = "http/1.1".write(&var proto, 1)
+    proto[0] = (size - 1).as<u8>()
+    const roots = ship.roots
+    const high: u16 = 443
+    const port = pick(parsed.port == 0, high, parsed.port)
+    const link = session.Link { host, port, alpn: &proto[..size], roots, due }
+    switch session.Session.dial(link) {
+        Result.err(code) => Option.none
+        Result.ok(live) => {
+            let opened = live
+            const status = trade(&var opened, link, ship.route, packed)
+            session.finish(opened, due)
+            status
+        }
+    }
+}
+
+fn trade(live: &var session.Session, link: session.Link, route: &bind.Route, body: &[u8]) -> Option<u16> {
+    const token = bind.token(&route.secret)?
+    let data: [u8; 1024] = [0; 1024]
+    let spans: [code.Span; 8] = [code.Span { start: 0, end: 0, value: 0, stop: 0 }; 8]
+    let bearer: [u8; 256] = [0; 256]
+    let key: [u8; 64] = [0; 64]
+    let goal: [u8; 128] = [0; 128]
+    const secret = (Fill { from: &token, sink: &var bearer }).bearer()?
+    const mark = (Fill { from: body, sink: &var key }).identity()?
+    const used = (Fill { from: &route.producer, sink: &var goal }).path()?
+    const pack = head.table(head.Bank { data: &var data, spans: &var spans }, &bearer[..secret], &key[..mark], true)?
+    const headers = code.Table { data: &data[..pack.used], spans: &spans[..pack.count] }
+    const method: [u8; 4] = [80, 79, 83, 84]
+    const item = rest.Request { method: &method, host: link.host, target: &goal[..used], headers, body, due: link.due }
+    let agent = rest.Agent.create()
+    let output: [u8; 256] = [0; 256]
+    const reply = (client.Agent { agent: &var agent }).exchange(live, item, &var output)
+    early reply.error != 0 => Option.none
+    Option.some(reply.status)
+}
+
+pub fn ready(folder: &[u8]) -> bool {
+    switch join.leaf(folder, "roots.pem") {
+        Option.none => false
+        Option.some(path) => switch load.size(&path) {
+            Option.none => false
+            Option.some(size) => size > 0 && size < 65536
+        }
+    }
+}
+
+pub fn push(folder: &[u8], raw: &[u8]) -> Option<u16> {
+    let data = List.filled(65536, blank)
+    let spans: [der.Span; 256] = [der.Span { start: 0, end: 0 }; 256]
+    const count = root.fill(folder, &var data, &var spans)?
+    const roots = chain.Bundle { data: &data, spans: &spans[..count] }
+    const route = bind.read(folder)?
+    let packed = List.filled(1048576, blank)
+    const zipped = (Fill { from: raw, sink: &var packed }).zip()?
+    post(Ship { route: &route, roots }, &packed[..zipped])
+}

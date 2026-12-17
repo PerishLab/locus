@@ -1,0 +1,60 @@
+import fs
+
+const blank: u8 = 0
+
+fn finish(file: fs.File, size: Option<usize>) -> Option<usize> {
+    fs.close(file)
+    size
+}
+
+fn fill(file: &fs.File, target: &var [u8]) -> Option<usize> {
+    let used: usize = 0
+    for step in 0..target.len() {
+        early used >= target.len() => Option.some(used)
+        const got = switch fs.read(file, used.into<u64>(), &var target[used..]) {
+            Result.ok(count) => count
+            Result.err(fault) => 0
+        }
+        early got == 0 => Option.some(used)
+        used += got
+    }
+    Option.some(used)
+}
+
+pub fn read(path: &[u8], target: &var [u8]) -> Option<usize> {
+    switch fs.open(path, fs.Access.read) {
+        Result.ok(file) => {
+            const got = fill(&file, target)
+            finish(file, got)
+        }
+        Result.err(fault) => Option.none
+    }
+}
+
+pub fn write(path: &[u8], source: &[u8]) -> bool {
+    switch fs.open(path, fs.Access.create) {
+        Result.ok(file) => {
+            const result = fs.write(&file, 0, source)
+            fs.close(file)
+            switch result {
+                Result.ok(size) => size == source.len()
+                Result.err(fault) => false
+            }
+        }
+        Result.err(fault) => false
+    }
+}
+
+pub fn size(path: &[u8]) -> Option<u64> {
+    switch fs.open(path, fs.Access.read) {
+        Result.ok(file) => {
+            const got = fs.size(&file)
+            fs.close(file)
+            switch got {
+                Result.ok(size) => Option.some(size)
+                Result.err(fault) => Option.none
+            }
+        }
+        Result.err(fault) => Option.none
+    }
+}

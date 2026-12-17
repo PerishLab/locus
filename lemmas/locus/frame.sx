@@ -1,0 +1,25 @@
+import locus.digest
+
+pub const width: u64 = 1048576
+pub const standard: u64 = 16
+
+pub fn valid(size: u64) -> bool {
+    size >= 2 && size <= 512
+}
+
+pub fn check(data: &[u8]) -> u64 {
+    digest.sum(data)
+}
+
+pub fn rotate(size: u64, extra: u64) -> bool {
+    size > width || extra > width - size
+}
+
+pub fn loss(local: bool, pending: bool) -> bool {
+    !local && pending
+}
+
+pub fn advance(head: u64, expected: u64, next: u64) -> u64 {
+    early head != expected || next <= head => head
+    next
+}

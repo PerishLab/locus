@@ -1,0 +1,45 @@
+import locus.spool
+
+const space: u8 = 32
+const width: usize = 1048560
+
+fn fill(target: &var spool.Spool) -> bool {
+    let raw = List.filled(width, space)
+    const end = "{\"at\":1,\"context\":{},\"choices\":[],\"payload\":true}".write(&var raw, 0)
+    early end == 0 || !target.push(&raw[..end]) => false
+    early !target.push(&raw) => false
+    raw[6] = 50
+    target.push(&raw)
+}
+
+pub fn write(folder: &[u8], local: bool) -> i64 {
+    switch spool.open(folder, 2, local) {
+        Result.err(error) => error.raw().as<i64>()
+        Result.ok(writer) => {
+            let target = writer
+            const done = fill(&var target)
+            early !target.close() || !done => 20
+            0
+        }
+    }
+}
+
+fn read(source: &var spool.Spool) -> bool {
+    let raw = List.filled(width, space)
+    early source.peek(&var raw) != width.as<u64>() || raw[6] != 49 => false
+    early !source.confirm() => false
+    early source.peek(&var raw) != width.as<u64>() || raw[6] != 50 => false
+    source.confirm() && source.peek(&var raw) == 0
+}
+
+pub fn verify(folder: &[u8]) -> i64 {
+    switch spool.attach(folder) {
+        Result.err(error) => error.raw().as<i64>()
+        Result.ok(reader) => {
+            let source = reader
+            const done = read(&var source)
+            early !source.close() || !done => 21
+            0
+        }
+    }
+}

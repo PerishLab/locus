@@ -1,0 +1,62 @@
+import relay.send.mark
+import relay.when
+import wenzi.json.tree
+
+pub view Filter {
+    pub from: u64
+    pub to: u64
+    pub owner: &[u8]
+    pub role: &[u8]
+    pub key: &[u8]
+}
+
+Filter : Copy {}
+
+fn text(document: &tree.Document, index: usize, name: &[u8]) -> Option<&[u8]> {
+    const child = document.find(index, name)?
+    Option.some(document.text(child))
+}
+
+fn number(document: &tree.Document, index: usize, name: &[u8]) -> Option<u64> {
+    const child = document.find(index, name)?
+    const raw = document.raw(child)
+    early raw.len() == 0 => Option.none
+    let value: u64 = 0
+    for index in 0..raw.len() {
+        const byte = raw[index]
+        early byte < 48 || byte > 57 => Option.none
+        value = value * 10 + (byte - 48).as<u64>()
+    }
+    Option.some(value)
+}
+
+pub fn at(body: &[u8]) -> Option<u64> {
+    let nodes: [tree.Node; 64] = [tree.blank(); 64]
+    let scratch: [u8; 256] = [0; 256]
+    const document = tree.parse(body, &var nodes, &var scratch)
+    early !document.valid() => Option.none
+    let at: [u8; 4] = [0; 4]
+    const n = mark.tag("at", &var at)
+    number(&document, 1, &at[..n])
+}
+
+fn context(document: &tree.Document, role: &[u8]) -> Option<&[u8]> {
+    let context: [u8; 8] = [0; 8]
+    const n = mark.tag("context", &var context)
+    const child = document.find(1, &context[..n])?
+    text(document, child, role)
+}
+
+pub fn body(filter: Filter, owner: &[u8], stamp: u64, payload: &[u8]) -> bool {
+    early filter.owner.len() != 0 && owner != filter.owner => false
+    early !when.covers(filter.from, filter.to, stamp) => false
+    early filter.role.len() == 0 => true
+    let nodes: [tree.Node; 64] = [tree.blank(); 64]
+    let scratch: [u8; 1024] = [0; 1024]
+    const document = tree.parse(payload, &var nodes, &var scratch)
+    early !document.valid() => false
+    switch context(&document, filter.role) {
+        Option.none => false
+        Option.some(value) => value == filter.key
+    }
+}

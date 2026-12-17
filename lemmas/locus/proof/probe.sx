@@ -1,0 +1,59 @@
+import locus.{frame, spool}
+import locus.proof.{branch, meter, roll}
+import process
+
+const blank: u8 = 0
+
+fn drain(folder: &[u8], body: &[u8]) -> i64 {
+    switch spool.attach(folder) {
+        Result.err(error) => error.raw().as<i64>()
+        Result.ok(reader) => {
+            let source = reader
+            let data: [u8; 256] = [0; 256]
+            const count = source.peek(&var data)
+            const same = source.peek(&var data) == count && count == body.len().as<u64>()
+            const valid = frame.check(&data[..count.as<usize>()]) == frame.check(body)
+            const done = source.confirm() && !source.confirm() && source.peek(&var data) == 0
+            early !source.close() || !same => 9
+            early !valid || !done => 12
+            0
+        }
+    }
+}
+
+fn run(folder: &[u8]) -> i64 {
+    early !branch.verify() => 25
+    const code = meter.measure(folder)
+    early code != 0 || folder == "--heap" => code
+    let raw: [u8; 192] = [0; 192]
+    const used = "{\"at\":1,\"id\":\"00000000000000010000000000000000\",\"producer\":\"probe\",\"context\":{},\"choices\":[],\"payload\":true}".write(&var raw, 0)
+    drain(folder, &raw[..used])
+}
+
+fn select(folder: &[u8]) -> i64 {
+    let raw: [u8; 32] = [0; 32]
+    switch process.argument(2, &var raw) {
+        Result.err(error) => 22
+        Result.ok(found) => switch found {
+            Option.none => run(folder)
+            Option.some(count) => {
+                early &raw[..count] == "seed" => meter.seed(folder)
+                early &raw[..count] == "read" => roll.verify(folder)
+                early &raw[..count] == "local" => roll.write(folder, true)
+                early &raw[..count] == "write" => roll.write(folder, false)
+                23
+            }
+        }
+    }
+}
+
+pub fn main() -> i64 {
+    let path = List.filled(4000, blank)
+    switch process.argument(1, &var path) {
+        Result.err(error) => 10
+        Result.ok(found) => switch found {
+            Option.none => 11
+            Option.some(size) => select(&path[..size])
+        }
+    }
+}

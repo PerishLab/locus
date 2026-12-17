@@ -1,0 +1,20 @@
+import locus.frame
+
+pub struct Policy {
+    pub enabled: bool
+    pub local: bool
+    pub size: u64
+    pub limit: usize
+}
+
+Policy : Copy {}
+
+pub fn standard() -> Policy {
+    Policy { enabled: false, local: true, size: frame.standard, limit: 1048576 }
+}
+
+Policy : Self {
+    pub fn valid(self: Self) -> bool {
+        frame.valid(self.size) && self.limit >= 512 && self.limit <= 16777216
+    }
+}

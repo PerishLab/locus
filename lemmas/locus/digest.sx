@@ -1,0 +1,5 @@
+import wenzi.deflate.check
+
+pub fn sum(data: &[u8]) -> u64 {
+    check.crc(data).as<u64>()
+}

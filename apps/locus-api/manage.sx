@@ -1,0 +1,41 @@
+import command
+import process
+import relay.serve.edge.access
+
+fn option(name: Text) -> Option<List<u8>> {
+    const value = command.option(name)?
+    early value.len() == 0 => Option.none
+    Option.some(value)
+}
+
+fn apply(folder: &[u8], grant: bool, write: bool) -> Option<bool> {
+    const origin = option("--issuer")?
+    const subject = option("--subject")?
+    const owner = option("--producer")?
+    const rule = access.Grant { origin: &origin, subject: &subject, owner: &owner, write }
+    early !rule.update(folder, grant) => Option.some(false)
+    Option.some(rule.admit(folder) == grant)
+}
+
+fn read(folder: &[u8]) -> Option<bool> {
+    const action = command.argument(2)?
+    early &action != "grant" && &action != "revoke" => Option.none
+    const write = command.flag("append")
+    early write == command.flag("scan") => Option.none
+    early process.count() != 10 && process.count() != 12 => Option.none
+    apply(folder, &action == "grant", write)
+}
+
+pub fn run() -> i64 {
+    const found: Option<bool> = switch command.home() {
+        Option.none => Option.none
+        Option.some(folder) => read(&folder)
+    }
+    switch found {
+        Option.none => 2
+        Option.some(done) => {
+            early done => 0
+            1
+        }
+    }
+}

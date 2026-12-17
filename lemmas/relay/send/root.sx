@@ -1,0 +1,29 @@
+import relay.store.{join, load}
+import wangluo.trust.{der, pem}
+
+const blank: u8 = 0
+const wide: usize = 65536
+const many: usize = 256
+
+view Sink {
+    data: &var [u8]
+    spans: &var [der.Span]
+}
+
+fn take(path: &[u8], sink: Sink) -> Option<usize> {
+    let source = List.filled(wide + 1, blank)
+    const size = load.read(path, &var source)?
+    early size == 0 || size >= source.len() => Option.none
+    early size > sink.data.len() => Option.none
+    const count = pem.decode(&source[..size], sink.data, sink.spans)?
+    early count == 0 || count > many => Option.none
+    Option.some(count)
+}
+
+pub fn fill(folder: &[u8], data: &var [u8], spans: &var [der.Span]) -> Option<usize> {
+    const sink = Sink { data, spans }
+    switch join.leaf(folder, "roots.pem") {
+        Option.none => Option.none
+        Option.some(path) => take(&path, sink)
+    }
+}

@@ -1,0 +1,90 @@
+import clock
+import wangluo.client.port
+import wangluo.edge.socket
+import wangluo.name.text
+import wangluo.wire.ring
+
+fn number(data: &[u8]) -> Option<u16> {
+    early data.len() == 0 || data.len() > 5 => Option.none
+    let value: u32 = 0
+    for at in 0..data.len() {
+        const digit = data[at].into<u32>()
+        early digit < 48 || digit > 57 => Option.none
+        value = value * 10 + digit - 48
+    }
+    early value == 0 || value > 65535 => Option.none
+    Option.some(value.as<u16>())
+}
+
+pub fn local(data: &[u8]) -> Option<port.Address> {
+    early data.len() < 11 || &data[..10] != "127.0.0.1:" => Option.none
+    const host = (text.Source { bytes: &data[..9] }).host()?
+    Option.some(port.Address { host, port: number(&data[10..])? })
+}
+
+fn request(target: Text, data: &var ring.Ring) -> bool {
+    let end = "GET ".write(data.writable(), 0)
+    end = target.write(data.writable(), end)
+    end = " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".write(data.writable(), end)
+    data.produce(end)
+}
+
+fn status(line: &[u8]) -> u16 {
+    early line.len() < 13 || &line[..9] != "HTTP/1.1 " => 0
+    early &line[9..13] == "200 " => 200
+    early &line[9..13] == "401 " => 401
+    0
+}
+
+async fn exchange(point: port.Address, target: Text, wire: &var socket.Stream) -> Result<u16, Fault> {
+    const due = clock.steady()? + 2000000000
+    wire.dial(point, due).await?
+    let output = ring.Ring.create(256)
+    early !request(target, &var output) => Result.err(Fault.full)
+    loop {
+        early output.count() == 0 => break
+        early wire.send(&var output, due).await? == 0 => Result.err(Fault.end)
+    }
+    let input = ring.Ring.create(1024)
+    loop {
+        early input.count() >= 13 => break
+        early wire.receive(&var input, due).await? == 0 => Result.err(Fault.end)
+    }
+    Result.ok(status(input.readable()))
+}
+
+async fn call(point: port.Address, target: Text) -> u16 {
+    switch socket.Stream.open(point) {
+        Result.err(error) => 0
+        Result.ok(stream) => {
+            let wire = stream
+            const result = exchange(point, target, &var wire).await
+            wire.close()
+            switch result {
+                Result.err(error) => 0
+                Result.ok(code) => code
+            }
+        }
+    }
+}
+
+pub async fn inspect(address: &[u8]) -> u16 {
+    switch local(address) {
+        Option.none => 0
+        Option.some(point) => {
+            early call(point, "/health").await != 200 => 0
+            call(point, "/api/v1/atoms?from=1").await
+        }
+    }
+}
+
+pub fn remote(data: &[u8]) -> Option<port.Address> {
+    let at = data.len()
+    loop {
+        early at == 0 => Option.none
+        at = at - 1
+        early data[at] == 58 => break
+    }
+    const host = (text.Source { bytes: &data[..at] }).host()?
+    Option.some(port.Address { host, port: number(&data[at + 1..])? })
+}

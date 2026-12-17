@@ -1,0 +1,135 @@
+import clock
+import relay.serve.{alert, probe, reply, route, watch}
+import relay.serve.edge.rule
+import relay.serve.edge.sign.desk
+import relay.serve.score.alarm
+import relay.store.hold
+import wangluo.client.port
+import wangluo.edge.listener
+import wangluo.name.text
+import wangluo.server.pool
+
+pub fn open(host: text.Host, number: u16) -> Result<listener.Listener, Fault> {
+    const budget = pool.Budget { read: 5000000000, write: 5000000000, idle: 5000000000 }
+    listener.Listener.open(port.Address { host, port: number }, 1, budget)
+}
+
+pub struct Plan {
+    pub folder: List<u8>
+    pub delay: u64
+    pub policy: rule.Rule
+}
+
+pub async fn start(address: &[u8], plan: &Plan) -> i64 {
+    switch probe.local(address) {
+        Option.none => 2
+        Option.some(point) => switch open(point.host, point.port) {
+            Result.err(error) => 1
+            Result.ok(wire) => plan.begin(wire).await
+        }
+    }
+}
+
+async fn step(gate: &var listener.Listener, folder: &[u8], policy: &rule.Rule, due: u64) -> Result<bool, Fault> {
+    let link = gate.incoming(due).await?
+    reply.send(&var link, folder, policy).await
+    Result.ok(gate.release(link))
+}
+
+async fn cycle(wire: listener.Listener, plan: &Plan) -> i64 {
+    let gate = wire
+    let due: u64 = 0
+    loop {
+        const now = switch clock.steady() {
+            Result.err(error) => 0
+            Result.ok(value) => value
+        }
+        early now == 0 => break
+        due = plan.schedule(now, due)
+        switch step(&var gate, &plan.folder, &plan.policy, due).await {
+            Result.err(error) => {
+                early error != Fault.expired => break
+            }
+            Result.ok(done) => {
+                early !done => break
+            }
+        }
+    }
+    1
+}
+
+Plan : Self {
+    async fn begin(self: &Self, wire: listener.Listener) -> i64 {
+        early self.policy.edge.address.len() == 0 => cycle(wire, self).await
+        switch probe.remote(&self.policy.edge.address) {
+            Option.none => 2
+            Option.some(point) => switch open(point.host, point.port) {
+                Result.err(error) => 1
+                Result.ok(remote) => self.both(wire, remote).await
+            }
+        }
+    }
+    async fn outside(self: &Self, gate: &var listener.Listener, users: &var desk.Desk, due: u64) -> Result<bool, Fault> {
+        let link = gate.incoming(due).await?
+        reply.remote(&var link, &self.folder, &self.policy.edge, users).await
+        Result.ok(gate.release(link))
+    }
+    async fn both(self: &Self, wire: listener.Listener, remote: listener.Listener) -> i64 {
+        let gate = wire
+        let edge = remote
+        let users = desk.open()
+        let due: u64 = 0
+        loop {
+            const now = switch clock.steady() {
+                Result.err(error) => 0
+                Result.ok(value) => value
+            }
+            early now == 0 => break
+            due = self.schedule(now, due)
+            const first = step(&var gate, &self.folder, &self.policy, now + 25000000).await
+            early !valid(first) => break
+            const second = self.outside(&var edge, &var users, now + 50000000).await
+            early !valid(second) => break
+        }
+        1
+    }
+    fn schedule(self: &Self, now: u64, due: u64) -> u64 {
+        early now < due => due
+        switch route.open(&self.folder) {
+            Option.none => now + self.delay
+            Option.some(opened) => {
+                let space = opened
+                const state = self.tick(&var space)
+                const closed = space.close()
+                self.record(state, closed)
+                now + self.delay
+            }
+        }
+    }
+    fn record(self: &Self, state: alert.State, closed: bool) {
+        const done = switch alarm.tick(&self.folder, state.time) {
+            Option.none => false
+            Option.some(valid) => valid
+        }
+        const errors = state.errors + pick(done && closed, 0, 1).as<u64>()
+        alert.save(&self.folder, alert.State { errors, ..state })
+    }
+    fn tick(self: &Self, space: &var hold.Space) -> alert.State {
+        const state = alert.State { time: 0, delay: self.delay, errors: 0, lost: 0 }
+        let job = watch.Watch { space, state, folder: &self.folder, days: self.policy.days }
+        const time = switch clock.wall() {
+            Result.err(error) => 0
+            Result.ok(value) => value
+        }
+        early time == 0 => state
+        job.tick(time)
+        job.state
+    }
+}
+
+fn valid(result: Result<bool, Fault>) -> bool {
+    switch result {
+        Result.err(error) => error == Fault.expired
+        Result.ok(done) => done
+    }
+}

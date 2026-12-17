@@ -1,0 +1,88 @@
+import locus.disk
+
+pub struct Event {
+    pub at: u64
+    pub value: u64
+    pub name: usize
+    pub series: usize
+    pub label: usize
+    pub epoch: usize
+}
+
+Event : Copy {}
+
+pub struct Table {
+    rows: List<u8>
+    pub size: usize
+    data: List<u8>
+    end: usize
+    pub labels: List<usize>
+    pub count: usize
+}
+
+pub fn open() -> Table {
+    const zero: u8 = 0
+    const start: usize = 0
+    Table { rows: List.filled(393216, zero), size: 0, data: List.filled(1048576, zero), end: 1, labels: List.filled(8192, start), count: 0 }
+}
+
+Table : Self {
+    pub fn row(self: &Self, index: usize) -> Event {
+        const base = index * 48
+        const at = disk.get(&self.rows, base)
+        const value = disk.get(&self.rows, base + 8)
+        const name = disk.get(&self.rows, base + 16).as<usize>()
+        const series = disk.get(&self.rows, base + 24).as<usize>()
+        const label = disk.get(&self.rows, base + 32).as<usize>()
+        const epoch = disk.get(&self.rows, base + 40).as<usize>()
+        Event { at, value, name, series, label, epoch }
+    }
+    fn put(self: &var Self, item: Event) {
+        const base = self.size * 48
+        disk.put(&var self.rows, base, item.at)
+        disk.put(&var self.rows, base + 8, item.value)
+        disk.put(&var self.rows, base + 16, item.name.as<u64>())
+        disk.put(&var self.rows, base + 24, item.series.as<u64>())
+        disk.put(&var self.rows, base + 32, item.label.as<u64>())
+        disk.put(&var self.rows, base + 40, item.epoch.as<u64>())
+    }
+    pub fn text(self: &Self, at: usize) -> &[u8] {
+        const size = self.data[at].as<usize>()
+        &self.data[at + 1..at + 1 + size]
+    }
+    pub fn add(self: &var Self, value: &[u8]) -> Option<usize> {
+        early value.len() == 0 => Option.some(0)
+        const at = self.end
+        const end = at + 1 + value.len()
+        early value.len() > 255 || end > self.data.len() => Option.none
+        self.data[at] = value.len().as<u8>()
+        (&var self.data[at + 1..end]).copy(value)
+        self.end = end
+        Option.some(at)
+    }
+    fn group(self: &var Self, label: usize) -> bool {
+        for index in 0..self.count {
+            early self.text(self.labels[index]) == self.text(label) => true
+        }
+        early self.count >= self.labels.len() => false
+        self.labels[self.count] = label
+        self.count += 1
+        true
+    }
+    fn same(self: &Self, left: Event, right: Event) -> bool {
+        early left.at != right.at || left.value != right.value => false
+        early self.text(left.label) != self.text(right.label) => false
+        self.text(left.series) == self.text(right.series) && self.text(left.epoch) == self.text(right.epoch)
+    }
+    pub fn push(self: &var Self, item: Event) -> bool {
+        early self.size >= 8192 => false
+        for index in 0..self.size {
+            const row = self.row(index)
+            early self.text(row.name) == self.text(item.name) => self.same(row, item)
+        }
+        early !self.group(item.label) => false
+        self.put(item)
+        self.size += 1
+        true
+    }
+}

@@ -1,0 +1,144 @@
+import fs
+import locus.{disk, frame, page, ring}
+
+pub struct Spool {
+    handle: disk.Device
+    lock: fs.Lock
+    path: List<u8>
+    archive: List<u8>
+    writer: bool
+    pending: page.Page
+}
+
+const unit: u64 = 1
+const header: u64 = 16
+
+fn release(lock: fs.Lock) -> bool {
+    switch fs.release(lock) {
+        Result.err(error) => false
+        Result.ok(done) => done == 0
+    }
+}
+
+fn leaf(writer: bool) -> Text {
+    early writer => "producer.lock"
+    "consumer.lock"
+}
+
+fn maximum(a: u64, b: u64) -> u64 {
+    early a > b => a
+    b
+}
+
+fn claim(folder: &[u8], writer: bool) -> Result<fs.Lock, disk.Error> {
+    const path = disk.path(folder, leaf(writer))
+    switch fs.lock(&path, fs.Lease.exclusive) {
+        Result.ok(lock) => Result.ok(lock)
+        Result.err(error) => Result.err(disk.lift(error))
+    }
+}
+
+fn connect(folder: &[u8], spec: page.Page) -> Result<Spool, disk.Error> {
+    early folder.len() == 0 || folder.len() > 4000 => Result.err(disk.Error.bound)
+    const writer = spec.size != 0
+    const path = disk.path(folder, "segments")
+    const lock = claim(folder, writer)?
+    switch disk.file(&path, writer) {
+        Result.err(error) => {
+            early !release(lock) => Result.err(disk.Error.fault)
+            Result.err(error)
+        }
+        Result.ok(handle) => {
+            const log = disk.path(folder, "loss.jsonl")
+            const spool = Spool { handle, lock, path: log, archive: disk.path(folder, "loss.jsonl.1"), writer, pending: spec }
+            spool.finish(folder)
+        }
+    }
+}
+
+pub fn open(folder: &[u8], size: u64, local: bool) -> Result<Spool, disk.Error> {
+    early !frame.valid(size) => Result.err(disk.Error.bound)
+    connect(folder, page.Page { turn: 1, size, local, head: 0, tail: 0 })
+}
+
+pub fn attach(folder: &[u8]) -> Result<Spool, disk.Error> {
+    connect(folder, page.Page { turn: 0, size: 0, local: false, head: 0, tail: 0 })
+}
+
+fn report(handle: &disk.Device, archive: &[u8]) -> bool {
+    let raw: [u8; 128] = [0; 128]
+    const used = "{\"kind\":\"reporter.loss\",\"reason\":\"capacity\",\"segments\":1}\n".write(&var raw, 0)
+    const at = handle.size()
+    early frame.rotate(at, used.as<u64>()) => handle.rotate(archive, at) && handle.write(0, &raw[..used]) && handle.sync()
+    handle.write(at, &raw[..used]) && handle.sync()
+}
+
+fn log(path: &[u8], archive: &[u8]) -> bool {
+    switch disk.file(path, true) {
+        Result.err(error) => false
+        Result.ok(handle) => {
+            const done = report(&handle, archive)
+            handle.close() && done
+        }
+    }
+}
+
+Spool : Self {
+    fn finish(self: Self, folder: &[u8]) -> Result<Spool, disk.Error> {
+        const spec = self.pending
+        const ready = spec.matches(&self.handle)
+        early ready && disk.persist(folder) => Result.ok(self)
+        early !self.close() => Result.err(disk.Error.fault)
+        Result.err(disk.Error.broken)
+    }
+    pub fn accepts(self: &Self, size: u64, local: bool) -> bool {
+        self.writer && self.pending.size == size && self.pending.local == local
+    }
+    pub fn close(self: Self) -> bool {
+        const done = self.handle.close()
+        release(self.lock) && done
+    }
+    fn expire(self: &Self, state: &var page.Page, floor: u64) -> bool {
+        early floor <= state.head => true
+        const cursor = page.latest(&self.handle, page.cursor)
+        const head = state.locate(&self.handle, maximum(cursor.head, state.head))
+        early frame.loss(state.local, head < floor) && !log(&self.path, &self.archive) => false
+        state.head = floor
+        state.turn += unit
+        state.save(&self.handle, 0)
+    }
+    pub fn push(self: &var Self, data: &[u8]) -> bool {
+        const count = data.len().as<u64>()
+        early !self.writer || count == 0 || count > frame.width - header => false
+        let state = page.latest(&self.handle, 0)
+        early state.turn == 0 => false
+        const at = ring.start(state.tail, count)
+        const floor = ring.floor(state.size, at)
+        early !self.expire(&var state, floor) => false
+        state.commit(&self.handle, at, data)
+    }
+    pub fn peek(self: &var Self, into: &var [u8]) -> u64 {
+        early self.writer => 0
+        const current = page.latest(&self.handle, page.cursor)
+        self.pending.head = current.head
+        self.pending.tail = current.head
+        const state = page.latest(&self.handle, 0)
+        const head = maximum(self.pending.head, state.head)
+        const at = state.locate(&self.handle, head)
+        const count = state.fetch(&self.handle, at, into)
+        early count == 0 || page.latest(&self.handle, 0).head > at => 0
+        self.pending.tail = at + header + count
+        count
+    }
+    pub fn confirm(self: &var Self) -> bool {
+        early self.writer || self.pending.tail <= self.pending.head => false
+        let cursor = page.latest(&self.handle, page.cursor)
+        const head = frame.advance(cursor.head, self.pending.head, self.pending.tail)
+        early head == cursor.head => false
+        cursor.head = head
+        cursor.turn += unit
+        early !cursor.save(&self.handle, page.cursor) => false
+        self.pending.head = head
+        true
+    }
+}

@@ -1,0 +1,112 @@
+import relay.send.mark
+
+const ceiling: u64 = 18446744073709551615
+
+pub fn number(raw: &[u8]) -> Option<u64> {
+    early raw.len() == 0 || raw.len() > 20 => Option.none
+    let value: u64 = 0
+    for at in 0..raw.len() {
+        const byte = raw[at].into<u64>()
+        early byte < 48 || byte > 57 => Option.none
+        const digit = byte - 48
+        early value > (ceiling - digit) / 10 => Option.none
+        value = value * 10 + digit
+    }
+    Option.some(value)
+}
+
+fn end(raw: &[u8], byte: u8) -> usize {
+    for at in 0..raw.len() {
+        early raw[at] == byte => at
+    }
+    raw.len()
+}
+
+struct Span {
+    start: usize
+    stop: usize
+}
+
+Span : Copy {}
+
+pub struct Window {
+    pub from: u64
+    pub to: u64
+    fields: [Span; 10]
+}
+
+fn slot(name: &[u8]) -> Option<usize> {
+    early name == "producer" => Option.some(0)
+    early name == "role" => Option.some(1)
+    early name == "key" => Option.some(2)
+    early name == "from" => Option.some(3)
+    early name == "to" => Option.some(4)
+    early name == "name" => Option.some(5)
+    early name == "kind" => Option.some(6)
+    early name == "unit" => Option.some(7)
+    early name == "step" => Option.some(8)
+    early name == "group" => Option.some(9)
+    Option.none
+}
+
+Window : Self {
+    pub fn part(self: &Self, raw: &[u8], index: usize) -> &[u8] {
+        const span = self.fields[index]
+        &raw[span.start..span.stop]
+    }
+    fn time(self: &Self, raw: &[u8], index: usize) -> Option<u64> {
+        early self.fields[index].stop == 0 => Option.some(0)
+        number(self.part(raw, index))
+    }
+    fn pair(self: &var Self, raw: &[u8], start: usize, stop: usize) -> Option<usize> {
+        const split = start + end(&raw[start..stop], 61)
+        early split + 1 >= stop => Option.none
+        const index = slot(&raw[start..split])?
+        early self.fields[index].stop != 0 => Option.none
+        self.fields[index] = Span { start: split + 1, stop }
+        Option.some(stop + 1)
+    }
+}
+
+fn parse(raw: &[u8]) -> Option<Window> {
+    const empty = Span { start: 0, stop: 0 }
+    let filter = Window { from: 0, to: 0, fields: [empty; 10] }
+    let start: usize = 0
+    for step in 0..8 {
+        early start >= raw.len() => break
+        const stop = start + end(&raw[start..], 38)
+        start = filter.pair(raw, start, stop)?
+    }
+    filter.from = filter.time(raw, 3)?
+    filter.to = filter.time(raw, 4)?
+    early start < raw.len() || (filter.to > 0 && filter.from > filter.to) => Option.none
+    early (filter.fields[1].stop == 0) != (filter.fields[2].stop == 0) => Option.none
+    early filter.fields[0].stop != 0 && !mark.valid(filter.part(raw, 0)) => Option.none
+    Option.some(filter)
+}
+
+pub fn read(raw: &[u8]) -> Option<Window> {
+    const window = parse(raw)?
+    for index in 5..10 {
+        early window.fields[index].stop != 0 => Option.none
+    }
+    Option.some(window)
+}
+
+pub fn measure(raw: &[u8]) -> Option<Window> {
+    const window = parse(raw)?
+    early window.fields[1].stop != 0 || window.fields[0].stop == 0 => Option.none
+    early window.fields[3].stop == 0 || window.to <= window.from => Option.none
+    const span = window.to - window.from
+    const step = window.time(raw, 8)?
+    early span > 604800000000000 || step == 0 => Option.none
+    early (span - 1) / step >= 8192 => Option.none
+    for at in 5..8 {
+        const width = window.part(raw, at).len()
+        early width == 0 || width > 128 => Option.none
+    }
+    const kind = window.part(raw, 6)
+    early kind != "counter" && kind != "gauge" => Option.none
+    early window.part(raw, 9).len() > 128 => Option.none
+    Option.some(window)
+}

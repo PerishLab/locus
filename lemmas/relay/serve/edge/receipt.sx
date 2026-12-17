@@ -1,0 +1,85 @@
+import enigma.hash
+import locus.disk
+import relay.serve.edge.batch
+import relay.store.{admit, hold, store}
+
+const width: usize = 64
+const limit: usize = 2048
+const zero: u8 = 0
+
+pub view Sink {
+    pub folder: &[u8]
+    pub space: &var hold.Space
+}
+
+fn identity(item: batch.Batch) -> [u8; 32] {
+    let state = hash.Hash.start()
+    const end: [u8; 1] = [0; 1]
+    state.update(item.owner)
+    state.update(&end)
+    state.update(item.key)
+    state.finish()
+}
+
+fn locate(data: &[u8], key: &[u8]) -> usize {
+    for index in 0..data.len() / width {
+        const at = index * width
+        early &data[at..at + 32] == key => at
+    }
+    data.len()
+}
+
+fn add(file: &disk.Device, at: usize, item: batch.Batch) -> bool {
+    const key = identity(item)
+    const sum = hash.digest(item.body)
+    let row: [u8; 64] = [zero; 64]
+    for i in 0..32 {
+        row[i] = key[i]
+        row[i + 32] = sum[i]
+    }
+    file.write(at.as<u64>(), &row) && file.sync()
+}
+
+Sink : Self {
+    fn line(self: &var Self, owner: &[u8], raw: &[u8]) -> Option<bool> {
+        const time = admit.at(raw)?
+        const item = store.Item { at: time, trail: &raw[..0], body: raw }
+        Option.some((store.Gate { space: self.space }).add(owner, item) == 0)
+    }
+    fn save(self: &var Self, item: batch.Batch) -> Option<bool> {
+        let start: usize = 0
+        for at in 0..item.body.len() {
+            early item.body[at] != 10 => continue
+            early !self.line(item.owner, &item.body[start..at])? => Option.some(false)
+            start = at + 1
+        }
+        Option.some(true)
+    }
+    fn apply(self: &var Self, file: &disk.Device, item: batch.Batch) -> Option<u16> {
+        const size = file.size().as<usize>()
+        early size > limit * width || size % width != 0 => Option.none
+        let data = List.filled(size, zero)
+        early !file.read(0, &var data) => Option.none
+        const key = identity(item)
+        const at = locate(&data, &key)
+        const sum = hash.digest(item.body)
+        early at < size && &data[at + 32..at + 64] != &sum[..32] => Option.some(409)
+        early at < size => Option.some(204)
+        early !self.save(item)? => Option.none
+        const slot = pick(size < limit * width, size, (store.rank(&key) % 2048).as<usize>() * width)
+        early !add(file, slot, item) => Option.none
+        Option.some(204)
+    }
+    pub fn send(self: &var Self, item: batch.Batch) -> Option<u16> {
+        early item.count()? == 0 => Option.some(400)
+        const path = disk.path(self.folder, "receipts")
+        switch disk.file(&path, true) {
+            Result.err(error) => Option.some(503)
+            Result.ok(file) => {
+                const code = self.apply(&file, item)
+                early !file.close() => Option.some(503)
+                code
+            }
+        }
+    }
+}

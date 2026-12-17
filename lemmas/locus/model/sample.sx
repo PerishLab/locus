@@ -1,0 +1,56 @@
+import clock
+import entropy
+import env
+import locus.disk
+import locus.model.role
+import process
+
+pub fn instance() -> Option<u64> {
+    let raw: [u8; 8] = [0; 8]
+    switch entropy.fill(&var raw) {
+        Result.err(error) => Option.none
+        Result.ok(size) => {
+            early size != 8 => Option.none
+            Option.some(disk.get(&raw, 0))
+        }
+    }
+}
+
+fn bounded(found: Option<usize>, value: &[u8]) -> usize {
+    switch found {
+        Option.none => 0
+        Option.some(size) => {
+            early size > value.len() || !role.key(&value[..size]) => 0
+            size
+        }
+    }
+}
+
+pub fn environment(name: &[u8], into: &var [u8]) -> usize {
+    early into.len() == 0 || into.len() > 512 => 0
+    switch env.find(name, into) {
+        Result.err(error) => 0
+        Result.ok(found) => bounded(found, into)
+    }
+}
+
+pub fn parent(into: &var [u8]) -> usize {
+    let raw: [u8; 16] = [0; 16]
+    const used = "LOCUS_PARENT".write(&var raw, 0)
+    environment(&raw[..used], into)
+}
+
+pub fn argument(index: usize, into: &var [u8]) -> usize {
+    early into.len() == 0 || into.len() > 512 => 0
+    switch process.argument(index, into) {
+        Result.err(error) => 0
+        Result.ok(found) => bounded(found, into)
+    }
+}
+
+pub fn now() -> Option<u64> {
+    switch clock.wall() {
+        Result.err(error) => Option.none
+        Result.ok(value) => Option.some(value)
+    }
+}

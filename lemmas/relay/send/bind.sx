@@ -1,0 +1,74 @@
+import mark
+import relay.store.{join, load}
+import wenzi.json.tree
+
+const blank: u8 = 0
+
+pub struct Route {
+    pub version: u8
+    pub producer: List<u8>
+    pub endpoint: List<u8>
+    pub secret: List<u8>
+}
+
+fn digits(raw: &[u8]) -> Option<u64> {
+    early raw.len() == 0 => Option.none
+    let value: u64 = 0
+    for index in 0..raw.len() {
+        const byte = raw[index]
+        early byte < 48 || byte > 57 => Option.none
+        value = value * 10 + (byte - 48).as<u64>()
+    }
+    Option.some(value)
+}
+
+fn fill(source: &[u8], into: &var [u8]) -> Option<usize> {
+    early source.len() == 0 || source.len() > into.len() => Option.none
+    (&var into[..source.len()]).copy(source)
+    Option.some(source.len())
+}
+
+pub fn copy(raw: &[u8]) -> List<u8> {
+    let out = List.filled(raw.len(), blank)
+    (&var out).copy(raw)
+    out
+}
+
+fn parse(bytes: &[u8]) -> Option<Route> {
+    let nodes: [tree.Node; 32] = [tree.blank(); 32]
+    let scratch: [u8; 1024] = [0; 1024]
+    const document = tree.parse(bytes, &var nodes, &var scratch)
+    early !document.valid() => Option.none
+    let version: [u8; 16] = [0; 16]
+    let producer: [u8; 64] = [0; 64]
+    let endpoint: [u8; 256] = [0; 256]
+    let secret: [u8; 256] = [0; 256]
+    let names: [u8; 16] = [0; 16]
+    const v = mark.tag("version", &var version)
+    const stamp = digits(document.raw(document.find(1, &version[..v])?))?
+    early stamp != 1 => Option.none
+    const p = mark.tag("producer", &var names)
+    const first = fill(document.text(document.find(1, &names[..p])?), &var producer)?
+    const e = mark.tag("endpoint", &var names)
+    const second = fill(document.text(document.find(1, &names[..e])?), &var endpoint)?
+    const k = mark.tag("key_file", &var names)
+    const third = fill(document.text(document.find(1, &names[..k])?), &var secret)?
+    Option.some(Route { version: 1, producer: copy(&producer[..first]), endpoint: copy(&endpoint[..second]), secret: copy(&secret[..third]) })
+}
+
+pub fn read(folder: &[u8]) -> Option<Route> {
+    const path = join.leaf(folder, "delivery.json")?
+    let bytes = List.filled(4096, blank)
+    const size = load.read(&path, &var bytes)?
+    parse(&bytes[..size])
+}
+
+pub fn token(path: &[u8]) -> Option<List<u8>> {
+    let into = List.filled(8192, blank)
+    const size = load.read(path, &var into)?
+    early size == 0 || size > 8192 => Option.none
+    const last = pick(into[size - 1] == 10, size - 1, size)
+    const cut = pick(last > 0 && into[last - 1] == 13, last - 1, last)
+    early cut == 0 => Option.none
+    Option.some(copy(&into[..cut]))
+}

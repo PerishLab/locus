@@ -1,0 +1,107 @@
+import locus.{disk, frame, ring}
+import wenzi.deflate.check
+
+pub struct Page {
+    pub turn: u64
+    pub size: u64
+    pub local: bool
+    pub head: u64
+    pub tail: u64
+}
+
+Page : Copy {}
+
+pub const base: u64 = 16384
+pub const cursor: u64 = 8192
+const step: u64 = 4096
+const pair: u64 = 2
+const stamp: u64 = 0x31534c435553
+
+fn mode(local: bool) -> u64 {
+    early local => 1
+    0
+}
+
+fn load(handle: &disk.Device, at: u64) -> Page {
+    let raw: [u8; 56] = [0; 56]
+    const empty = Page { turn: 0, size: 0, local: false, head: 0, tail: 0 }
+    early !handle.read(at, &var raw) => empty
+    early disk.get(&raw, 0) != stamp || disk.get(&raw, 48) != check.crc(&raw[..48]).as<u64>() => empty
+    Page { turn: disk.get(&raw, 8), size: disk.get(&raw, 16), local: disk.get(&raw, 24) == 1, head: disk.get(&raw, 32), tail: disk.get(&raw, 40) }
+}
+
+pub fn latest(handle: &disk.Device, at: u64) -> Page {
+    const first = load(handle, at)
+    const second = load(handle, at + step)
+    early first.turn > second.turn => first
+    second
+}
+
+Page : Self {
+    fn offset(self: &Self, at: u64) -> u64 {
+        base + at % (self.size * frame.width)
+    }
+    fn prepare(self: &Self, handle: &disk.Device) -> bool {
+        const length = handle.size()
+        early length >= base => true
+        early self.size == 0 => false
+        early !self.save(handle, 0) || !self.save(handle, cursor) => false
+        handle.resize(base + self.size * frame.width) && handle.sync()
+    }
+    pub fn matches(self: &Self, handle: &disk.Device) -> bool {
+        early !self.prepare(handle) => false
+        const state = latest(handle, 0)
+        early !frame.valid(state.size) || state.head > state.tail => false
+        early handle.size() != base + state.size * frame.width => false
+        early self.size == 0 => !state.local
+        state.size == self.size && state.local == self.local
+    }
+    pub fn save(self: &Self, handle: &disk.Device, at: u64) -> bool {
+        let raw: [u8; 56] = [0; 56]
+        disk.put(&var raw, 0, stamp)
+        disk.put(&var raw, 8, self.turn)
+        disk.put(&var raw, 16, self.size)
+        disk.put(&var raw, 24, mode(self.local))
+        disk.put(&var raw, 32, self.head)
+        disk.put(&var raw, 40, self.tail)
+        const sum = check.crc(&raw[..48]).as<u64>()
+        disk.put(&var raw, 48, sum)
+        handle.write(at + self.turn % pair * step, &raw) && handle.sync()
+    }
+    pub fn commit(self: &Self, handle: &disk.Device, at: u64, data: &[u8]) -> bool {
+        let raw: [u8; 16] = [0; 16]
+        early at >= self.tail + ring.header && !handle.write(self.offset(self.tail), &raw) => false
+        const position = self.offset(at)
+        const count = data.len().as<u64>()
+        disk.put(&var raw, 0, count)
+        disk.put(&var raw, 8, check.crc(data).as<u64>() ^ at ^ count)
+        early !handle.write(position, &raw) => false
+        early !handle.write(position + ring.header, data) || !handle.sync() => false
+        let next = *self
+        next.tail = at + ring.header + count
+        next.turn += ring.unit
+        next.save(handle, 0)
+    }
+    pub fn locate(self: &Self, handle: &disk.Device, at: u64) -> u64 {
+        early at >= self.tail => self.tail
+        const remain = frame.width - at % frame.width
+        early remain < ring.header => at + remain
+        let raw: [u8; 16] = [0; 16]
+        early !handle.read(self.offset(at), &var raw) => self.tail
+        early disk.get(&raw, 0) == 0 && disk.get(&raw, 8) == 0 => at + remain
+        at
+    }
+    pub fn fetch(self: &Self, handle: &disk.Device, at: u64, into: &var [u8]) -> u64 {
+        early at >= self.tail => 0
+        let raw: [u8; 16] = [0; 16]
+        const position = self.offset(at)
+        early !handle.read(position, &var raw) => 0
+        const count = disk.get(&raw, 0)
+        early count == 0 || count > into.len().as<u64>() || count > frame.width - ring.header => 0
+        early ring.start(at, count) != at || at + ring.header + count > self.tail => 0
+        early !handle.read(position + ring.header, &var into[..count.as<usize>()]) => 0
+        const sum = check.crc(&into[..count.as<usize>()]).as<u64>() ^ at ^ count
+        early sum != disk.get(&raw, 8) => 0
+        count
+    }
+}

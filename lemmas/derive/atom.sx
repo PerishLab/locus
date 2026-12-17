@@ -1,0 +1,79 @@
+import wenzi.json.tree
+
+pub enum Edge: u8 {
+    none = 0
+    enter = 1
+    leave = 2
+}
+
+Edge : Copy {}
+
+pub struct Atom {
+    pub at: u64
+    pub edge: u8
+    pub size: usize
+}
+
+Atom : Copy {}
+
+fn tag(word: Text, into: &var [u8]) -> usize {
+    word.write(into, 0)
+}
+
+fn kind(raw: &[u8]) -> u8 {
+    let enter: [u8; 8] = [0; 8]
+    let leave: [u8; 8] = [0; 8]
+    const a = tag("enter", &var enter)
+    const b = tag("return", &var leave)
+    early raw == &enter[..a] => Edge.enter.raw()
+    early raw == &leave[..b] => Edge.leave.raw()
+    Edge.none.raw()
+}
+
+fn edge(document: &tree.Document) -> u8 {
+    let source: [u8; 8] = [0; 8]
+    let name: [u8; 8] = [0; 8]
+    const first = tag("source", &var source)
+    const second = tag("edge", &var name)
+    const found = document.find(1, &source[..first])
+    switch found {
+        Option.none => Edge.none.raw()
+        Option.some(index) => switch document.find(index, &name[..second]) {
+            Option.none => Edge.none.raw()
+            Option.some(key) => kind(document.text(key))
+        }
+    }
+}
+
+fn digits(raw: &[u8]) -> Option<u64> {
+    early raw.len() == 0 => Option.none
+    let value: u64 = 0
+    for index in 0..raw.len() {
+        const byte = raw[index]
+        early byte < 48 || byte > 57 => Option.none
+        value = value * 10 + (byte - 48).as<u64>()
+    }
+    Option.some(value)
+}
+
+pub fn parse(source: &[u8], nodes: &var [tree.Node], scratch: &var [u8]) -> Option<Atom> {
+    const document = tree.parse(source, nodes, scratch)
+    early !document.valid() => Option.none
+    let at: [u8; 4] = [0; 4]
+    const n = tag("at", &var at)
+    const child = document.find(1, &at[..n])?
+    const stamp = digits(document.raw(child))?
+    Option.some(Atom { at: stamp, edge: edge(&document), size: source.len() })
+}
+
+pub fn text(document: &tree.Document, index: usize, name: &[u8]) -> Option<&[u8]> {
+    const child = document.find(index, name)?
+    Option.some(document.text(child))
+}
+
+pub fn role(document: &tree.Document, name: &[u8]) -> Option<&[u8]> {
+    let context: [u8; 8] = [0; 8]
+    const n = tag("context", &var context)
+    const child = document.find(1, &context[..n])?
+    text(document, child, name)
+}

@@ -1,0 +1,36 @@
+import locus.model.{atom, role}
+import wenzi.json.{scan, tree}
+
+const zero: u8 = 0
+
+pub struct Check {
+    raw: List<u8>
+}
+
+pub fn open() -> Check {
+    Check { raw: List.filled(1048576, zero) }
+}
+
+Check : Self {
+    fn valid(self: &var Self, value: &[u8], kind: scan.Kind, required: bool) -> bool {
+        early value.len() == 0 => kind == scan.Kind.end
+        let nodes: [tree.Node; 128] = [tree.blank(); 128]
+        const document = tree.parse(value, &var nodes, &var self.raw)
+        switch document.node(1) {
+            Option.none => false
+            Option.some(node) => {
+                early required && node.child == 0 => false
+                kind == scan.Kind.end || kind == node.kind
+            }
+        }
+    }
+    pub fn accepts(self: &var Self, item: atom.Atom) -> bool {
+        early item.producer.len() > 0 && !role.valid(item.producer) => false
+        early !self.valid(item.roles, scan.Kind.object, false) => false
+        early !self.valid(item.choices, scan.Kind.array, item.payload.len() == 0) => false
+        const detail = item.detail
+        early detail.source.len() > 0 && !self.valid(detail.source, scan.Kind.object, false) => false
+        early detail.collections.len() > 0 && !self.valid(detail.collections, scan.Kind.array, false) => false
+        self.valid(item.payload, scan.Kind.end, false)
+    }
+}

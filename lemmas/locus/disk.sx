@@ -1,0 +1,163 @@
+import fs
+
+pub enum Error: u8 {
+    bound = 1
+    busy = 2
+    fault = 3
+    broken = 4
+}
+
+Error : Copy {}
+
+const blank: u8 = 0
+const slash: u8 = 47
+const bits: u64 = 8
+
+pub fn path(folder: &[u8], leaf: Text) -> List<u8> {
+    let raw: [u8; 64] = [0; 64]
+    const count = leaf.write(&var raw, 0)
+    const start = folder.len() + 1
+    let result = List.filled(start + count, blank)
+    (&var result[..folder.len()]).copy(folder)
+    result[folder.len()] = slash
+    (&var result[start..start + count]).copy(&raw[..count])
+    result
+}
+
+pub fn file(path: &[u8], create: bool) -> Result<Device, Error> {
+    switch fs.open(path, fs.Access.write) {
+        Result.ok(handle) => Result.ok(Device { handle })
+        Result.err(error) => {
+            early error == Fault.busy || !create => Result.err(Error.fault)
+            switch fs.open(path, fs.Access.create) {
+                Result.ok(handle) => Result.ok(Device { handle })
+                Result.err(error) => Result.err(lift(error))
+            }
+        }
+    }
+}
+
+pub fn put(data: &var [u8], at: usize, value: u64) {
+    for i in 0..8 {
+        data[at + i] = (value >> (i.as<u64>() * bits)).as<u8>()
+    }
+}
+
+pub fn get(data: &[u8], at: usize) -> u64 {
+    let value: u64 = 0
+    for i in 0..8 {
+        value = value | (data[at + i].as<u64>() << (i.as<u64>() * bits))
+    }
+    value
+}
+
+pub fn lift(error: Fault) -> Error {
+    early error == Fault.busy => Error.busy
+    Error.fault
+}
+
+pub struct Device {
+    handle: fs.File
+}
+
+Device : Self {
+    pub fn size(self: &Self) -> u64 {
+        switch fs.size(&self.handle) {
+            Result.ok(count) => count
+            Result.err(error) => {
+                early error == Fault.busy => 0xffffffff
+                0xffffffffffffffff
+            }
+        }
+    }
+    fn copy(self: &Self, target: &Device, length: u64) -> bool {
+        early !target.resize(length) => false
+        let raw = List.filled(8192, blank)
+        let at: usize = 0
+        loop {
+            early at == length.as<usize>() => break
+            const end = stop(at, length.as<usize>())
+            early !self.read(at.as<u64>(), &var raw[..end - at]) => false
+            early !target.write(at.as<u64>(), &raw[..end - at]) => false
+            at = end
+        }
+        target.sync()
+    }
+    pub fn rotate(self: &Self, path: &[u8], length: u64) -> bool {
+        early length > 1048576 => false
+        switch file(path, true) {
+            Result.err(error) => false
+            Result.ok(target) => {
+                const saved = self.copy(&target, length)
+                target.close() && saved && self.resize(0)
+            }
+        }
+    }
+    pub fn resize(self: &Self, count: u64) -> bool {
+        switch fs.truncate(&self.handle, count) {
+            Result.ok(done) => done == 0
+            Result.err(error) => false
+        }
+    }
+    pub fn sync(self: &Self) -> bool {
+        switch fs.sync(&self.handle) {
+            Result.ok(done) => done == 0
+            Result.err(error) => false
+        }
+    }
+    pub fn close(self: Self) -> bool {
+        switch fs.close(self.handle) {
+            Result.ok(done) => done == 0
+            Result.err(error) => false
+        }
+    }
+    pub fn read(self: &Self, at: u64, data: &var [u8]) -> bool {
+        let done: usize = 0
+        loop {
+            early done >= data.len() => break
+            const end = stop(done, data.len())
+            const got = switch fs.read(&self.handle, at + done.as<u64>(), &var data[done..end]) {
+                Result.ok(count) => count
+                Result.err(error) => 0
+            }
+            early got == 0 || got > end - done => false
+            done += got
+        }
+        true
+    }
+    pub fn write(self: &Self, at: u64, data: &[u8]) -> bool {
+        let done: usize = 0
+        loop {
+            early done >= data.len() => break
+            const end = stop(done, data.len())
+            const got = switch fs.write(&self.handle, at + done.as<u64>(), &data[done..end]) {
+                Result.ok(count) => count
+                Result.err(error) => 0
+            }
+            early got == 0 || got > end - done => false
+            done += got
+        }
+        true
+    }
+}
+
+fn stop(start: usize, end: usize) -> usize {
+    early end - start > 8192 => start + 8192
+    end
+}
+
+pub fn persist(folder: &[u8]) -> bool {
+    switch fs.directory(folder) {
+        Result.err(error) => error == Fault.alien
+        Result.ok(handle) => {
+            const saved = switch fs.persist(&handle) {
+                Result.ok(done) => done == 0
+                Result.err(error) => error == Fault.alien
+            }
+            switch fs.shut(handle) {
+                Result.ok(done) => done == 0 && saved
+                Result.err(error) => false
+            }
+        }
+    }
+}

@@ -1,0 +1,62 @@
+import command
+import process
+import relay.serve.{alert, probe}
+import relay.serve.edge.rule
+
+pub fn print(value: Text) -> i64 {
+    let data: [u8; 4096] = [0; 4096]
+    const end = value.write(&var data, 0)
+    switch process.write(1, &data[..end]) {
+        Result.ok(size) => status(size == end)
+        Result.err(error) => 1
+    }
+}
+
+fn status(done: bool) -> i64 {
+    early done => 0
+    1
+}
+
+pub fn report() -> i64 {
+    let output: [u8; 8192] = [0; 8192]
+    switch command.home() {
+        Option.none => 2
+        Option.some(folder) => switch alert.render(&folder, &var output) {
+            Option.none => 1
+            Option.some(end) => switch process.write(1, &output[..end]) {
+                Result.err(error) => 1
+                Result.ok(size) => status(size == end)
+            }
+        }
+    }
+}
+
+fn checks(code: u16) -> i64 {
+    early code == 200 => print("{\"target\":\"local_home\",\"state\":\"ready\",\"checks\":[{\"name\":\"health\",\"detail\":\"200\"},{\"name\":\"atoms\",\"detail\":\"200\"}]}\n")
+    early code == 401 => print("{\"target\":\"local_home\",\"state\":\"ready\",\"checks\":[{\"name\":\"health\",\"detail\":\"200\"},{\"name\":\"atoms\",\"detail\":\"401\"}]}\n")
+    print("{\"target\":\"local_home\",\"state\":\"failing\",\"checks\":[{\"name\":\"loopback\",\"detail\":\"health or atoms unavailable\"}]}\n")
+    1
+}
+
+fn valid() -> Option<bool> {
+    const folder = command.home()?
+    const policy = rule.read(&folder)?
+    Option.some(policy.count > 0)
+}
+
+pub async fn doctor() -> i64 {
+    const ready = switch valid() {
+        Option.none => false
+        Option.some(protected) => true
+    }
+    early !ready => checks(0)
+    switch command.option("--listen") {
+        Option.some(address) => checks(probe.inspect(&address).await)
+        Option.none => {
+            early command.flag("--listen") => 2
+            let raw: [u8; 16] = [0; 16]
+            const end = "127.0.0.1:43308".write(&var raw, 0)
+            checks(probe.inspect(&raw[..end]).await)
+        }
+    }
+}

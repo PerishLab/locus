@@ -1,0 +1,56 @@
+import audit
+import command
+import manage
+import process
+import relay.serve.edge.rule
+import relay.serve.{listen, select}
+
+fn help() -> i64 {
+    audit.print("Usage: locus-api serve [--home DIR] [--listen 127.0.0.1:43308] [--interval 1000]\n       locus-api doctor [--home DIR] [--listen ADDRESS]\n       locus-api alerts [--home DIR]\n       locus-api access grant|revoke --issuer URL --subject ID --producer NAME append|scan [--home DIR]\n       locus-api export-openapi\n")
+}
+
+pub async fn main() -> i64 {
+    early command.flag("--version") => audit.print("locus-api 0.32.0\n")
+    early command.flag("--help") || process.count() == 1 => help()
+    switch command.argument(1) {
+        Option.none => 2
+        Option.some(name) => {
+            early &name == "serve" => serve().await
+            early &name == "access" => manage.run()
+            early &name == "doctor" => audit.doctor().await
+            early &name == "alerts" => audit.report()
+            early &name == "export-openapi" && process.count() == 2 => audit.print("{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"locus-api\",\"version\":\"0.32.0\",\"description\":\"Faithful Atom recording and retrieval\"},\"paths\":{\"/health\":{\"get\":{\"responses\":{\"200\":{\"description\":\"Healthy\"}}}},\"/api/v1/spools\":{\"post\":{\"responses\":{\"204\":{\"description\":\"Registered\"},\"400\":{\"description\":\"Invalid spool\"}},\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":{\"type\":\"object\",\"required\":[\"producer\",\"path\"],\"properties\":{\"producer\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}}}}}}}},\"/api/v1/atoms\":{\"get\":{\"responses\":{\"200\":{\"description\":\"Atom stream\",\"content\":{\"application/x-ndjson\":{\"schema\":{\"type\":\"string\"}}}},\"401\":{\"description\":\"Unauthorized\"}},\"security\":[{},{\"bearer\":[]},{\"session\":[]}],\"parameters\":[{\"name\":\"producer\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}},{\"name\":\"role\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}},{\"name\":\"key\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}},{\"name\":\"from\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"integer\"}},{\"name\":\"to\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"integer\"}}]},\"post\":{\"responses\":{\"204\":{\"description\":\"Accepted\"},\"400\":{\"description\":\"Invalid batch\"},\"401\":{\"description\":\"Unauthorized\"},\"403\":{\"description\":\"Forbidden\"},\"413\":{\"description\":\"Too large\"},\"409\":{\"description\":\"Idempotency conflict\"},\"415\":{\"description\":\"Unsupported encoding\"},\"503\":{\"description\":\"Storage unavailable\"}},\"security\":[{\"bearer\":[]}],\"parameters\":[{\"name\":\"producer\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"Idempotency-Key\",\"in\":\"header\",\"required\":true,\"schema\":{\"type\":\"string\"}}],\"requestBody\":{\"required\":true,\"content\":{\"application/x-ndjson\":{\"schema\":{\"type\":\"string\"}}}}}},\"/api/v1/metrics\":{\"get\":{\"responses\":{\"200\":{\"description\":\"Metrics\",\"content\":{\"application/json\":{\"schema\":{\"type\":\"object\",\"required\":[\"query\",\"groups\"],\"properties\":{\"query\":{\"type\":\"object\"},\"groups\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"required\":[\"label\",\"buckets\"]}}}}}}},\"401\":{\"description\":\"Unauthorized\"},\"400\":{\"description\":\"Invalid query\"},\"403\":{\"description\":\"Denied\"},\"422\":{\"description\":\"Invalid samples or budget exceeded\"},\"503\":{\"description\":\"Unavailable\"}},\"security\":[{\"bearer\":[]},{\"session\":[]}],\"parameters\":[{\"name\":\"producer\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"name\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"kind\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\",\"enum\":[\"gauge\",\"counter\"]}},{\"name\":\"unit\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}},{\"name\":\"from\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"integer\"}},{\"name\":\"to\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"integer\"}},{\"name\":\"step\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"integer\"}},{\"name\":\"group\",\"in\":\"query\",\"required\":false,\"schema\":{\"type\":\"string\"}}]}},\"/auth/login\":{\"get\":{\"responses\":{\"303\":{\"description\":\"Redirect\"},\"401\":{\"description\":\"Unauthorized\"}}}},\"/auth/callback\":{\"get\":{\"responses\":{\"303\":{\"description\":\"Redirect\"},\"401\":{\"description\":\"Unauthorized\"}}}},\"/auth/logout\":{\"post\":{\"responses\":{\"303\":{\"description\":\"Redirect\"},\"401\":{\"description\":\"Unauthorized\"}}}}},\"components\":{\"securitySchemes\":{\"bearer\":{\"type\":\"http\",\"scheme\":\"bearer\"},\"session\":{\"type\":\"apiKey\",\"in\":\"cookie\",\"name\":\"__Host-locus-session\"}}}}\n")
+            2
+        }
+    }
+}
+
+fn delay() -> Option<u64> {
+    early !command.flag("--interval") => Option.some(1000)
+    const raw = command.option("--interval")?
+    const value = select.number(&raw)?
+    early value == 0 || value > 86400000 => Option.none
+    Option.some(value)
+}
+
+fn options() -> Option<listen.Plan> {
+    const folder = command.home()?
+    early folder.len() == 0 => Option.none
+    const policy = rule.read(&folder)?
+    Option.some(listen.Plan { folder, delay: delay()? * 1000000, policy })
+}
+
+async fn serve() -> i64 {
+    switch options() {
+        Option.none => 2
+        Option.some(plan) => switch command.option("--listen") {
+            Option.some(address) => listen.start(&address, &plan).await
+            Option.none => {
+                early command.flag("--listen") => 2
+                let raw: [u8; 16] = [0; 16]
+                const end = "127.0.0.1:43308".write(&var raw, 0)
+                listen.start(&raw[..end], &plan).await
+            }
+        }
+    }
+}

@@ -1,0 +1,66 @@
+import entropy
+import locus.disk
+import wenzi.base
+
+const width: usize = 2112
+const limit: usize = 2048
+const zero: u8 = 0
+
+pub struct Span {
+    pub now: u64
+    pub end: u64
+}
+
+pub struct Book {
+    data: List<u8>
+}
+
+pub fn open() -> Book {
+    Book { data: List.filled(limit * width, zero) }
+}
+
+pub fn draw(out: &var [u8]) -> Option<bool> {
+    let raw: [u8; 32] = [zero; 32]
+    switch entropy.fill(&var raw) {
+        Result.err(error) => Option.none
+        Result.ok(size) => Option.some(size == 32 && base.Format.web.encode(&raw, out)? == 43)
+    }
+}
+
+Book : Self {
+    fn slot(self: &Self, key: &[u8], now: u64) -> Option<usize> {
+        for index in 0..limit {
+            const at = index * width
+            const end = disk.get(&self.data, at)
+            early key.len() == 0 && end <= now => Option.some(at)
+            early end > now && &self.data[at + 16..at + 59] == key => Option.some(at)
+        }
+        Option.none
+    }
+    fn save(self: &var Self, key: &[u8], body: &[u8], at: usize) {
+        disk.put(&var self.data, at + 8, body.len().as<u64>())
+        (&var self.data[at + 16..at + 59]).copy(key)
+        (&var self.data[at + 64..at + 64 + body.len()]).copy(body)
+    }
+    pub fn put(self: &var Self, key: &[u8], body: &[u8], span: Span) -> Option<bool> {
+        early key.len() != 43 || body.len() > 2048 => Option.none
+        const at = self.slot(&key[..0], span.now)?
+        self.save(key, body, at)
+        disk.put(&var self.data, at, span.end)
+        Option.some(true)
+    }
+    pub fn read(self: &Self, key: &[u8], now: u64, into: &var [u8]) -> Option<usize> {
+        early key.len() != 43 => Option.none
+        const at = self.slot(key, now)?
+        const size = disk.get(&self.data, at + 8).as<usize>()
+        early size > into.len() => Option.none
+        (&var into[..size]).copy(&self.data[at + 64..at + 64 + size])
+        Option.some(size)
+    }
+    pub fn take(self: &var Self, key: &[u8], now: u64, into: &var [u8]) -> Option<usize> {
+        const size = self.read(key, now, into)?
+        const at = self.slot(key, now)?
+        disk.put(&var self.data, at, 0)
+        Option.some(size)
+    }
+}
