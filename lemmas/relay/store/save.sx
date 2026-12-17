@@ -1,0 +1,19 @@
+import clock
+import keel.root.command.stamp
+import keel.root.engine.kernel
+import keel.space.model.{record, schema, store, tuple}
+
+fn now() -> stamp.Stamp {
+    switch clock.wall() {
+        Result.ok(time) => stamp.make(time, stamp.zero, stamp.zero)
+        Result.err(fault) => stamp.empty()
+    }
+}
+
+pub fn insert(engine: &var kernel.Engine, model: &schema.Schema, table: u16, row: &record.Record) -> u8 {
+    store.call(table, now()).insert(model, row, engine).status
+}
+
+pub fn delete(engine: &var kernel.Engine, model: &schema.Schema, table: u16, primary: &tuple.Tuple) -> u8 {
+    store.call(table, now()).delete(model, primary, engine).status
+}

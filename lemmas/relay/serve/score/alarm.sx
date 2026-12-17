@@ -1,0 +1,163 @@
+import enigma.hash
+import fs
+import locus.disk
+import relay.serve.route
+import relay.serve.score.{report, write}
+import relay.store.{join, load}
+import wenzi.toml.tree
+
+const zero: u8 = 0
+const second: u64 = 1000000000
+const width: usize = 96
+const limit: usize = 32
+const total: usize = 3104
+
+view Rule {
+    document: tree.Document
+    index: usize
+}
+
+Rule : Copy {}
+
+struct Window {
+    from: u64
+    to: u64
+    hold: u64
+    above: u64
+}
+
+Window : Copy {}
+
+Rule : Self {
+    fn find(self: Rule, name: Text) -> Option<usize> {
+        let data: [u8; 32] = [0; 32]
+        const end = name.write(&var data, 0)
+        self.document.find(self.index, &data[..end])
+    }
+    fn number(self: Rule, name: Text) -> Option<u64> {
+        const value = self.document.number(self.find(name)?)?
+        early value < 0 => Option.none
+        Option.some(value.as<u64>())
+    }
+    fn span(self: Rule, now: u64) -> Option<Window> {
+        const step = self.number("interval")?
+        const delay = self.number("delay")?
+        const hold = self.number("hold")?
+        early step == 0 || step > 300 => Option.none
+        early delay > 300 || hold > 86400 => Option.none
+        early now < delay + step => Option.none
+        const to = (now - delay) / step * step
+        Option.some(Window { from: to - step, to, hold, above: self.number("above")? })
+    }
+    fn query(self: Rule, span: Window, into: &var [u8]) -> Option<usize> {
+        const source = self.document.text(self.find("query")?)
+        early source.len() == 0 || source.len() > 1024 => Option.none
+        (&var into[..source.len()]).copy(source)
+        let line = write.Line { data: into, size: source.len(), full: false }
+        line.text("&from=")
+        line.count(span.from * second)
+        line.text("&to=")
+        line.count(span.to * second)
+        line.text("&step=")
+        line.count((span.to - span.from) * second)
+        early line.full => Option.none
+        Option.some(line.size)
+    }
+    fn evaluate(self: Rule, folder: &[u8], state: &var [u8], now: u64) -> Option<bool> {
+        const span = self.span(now)?
+        early disk.get(state, 64) >= span.to => Option.some(true)
+        let raw: [u8; 1280] = [0; 1280]
+        const size = self.query(span, &var raw)?
+        const level = observe(span.above, folder, &raw[..size])?
+        advance(span, state, level)
+        Option.some(true)
+    }
+}
+
+fn observe(above: u64, folder: &[u8], raw: &[u8]) -> Option<u64> {
+    let data = List.filled(1048576, zero)
+    const size = (route.Query { folder, raw }).measure(&var data)?
+    report.level(above, raw, &data[..size])
+}
+
+fn advance(span: Window, state: &var [u8], level: u64) {
+    const previous = disk.get(state, 72)
+    const keep = disk.get(state, 64) == span.from && previous != 0
+    const start = pick(keep, previous, span.from)
+    const phase = pick(level == 2 && span.to - start >= span.hold, 3, level)
+    disk.put(state, 64, span.to)
+    disk.put(state, 72, pick(level == 2, start, 0))
+    disk.put(state, 80, phase)
+}
+
+view Job {
+    folder: &[u8]
+    now: u64
+    data: &var [u8]
+}
+
+Job : Self {
+    fn step(self: &var Self, rule: Rule, name: &[u8], index: usize) -> Option<bool> {
+        early index >= limit || name.len() == 0 || name.len() > 63 => Option.none
+        const at = 32 + index * width
+        self.data[at] = name.len().as<u8>()
+        (&var self.data[at + 1..at + 1 + name.len()]).copy(name)
+        rule.evaluate(self.folder, &var self.data[at..at + width], self.now)
+    }
+    fn run(self: &var Self, source: &[u8]) -> Option<bool> {
+        let nodes: [tree.Node; 256] = [tree.blank(); 256]
+        let raw = List.filled(65536, zero)
+        const document = tree.parse(source, &var nodes, &var raw)
+        early !document.valid() => Option.none
+        const root = Rule { document, index: 1 }
+        const list = root.find("rules")?
+        let count: usize = 0
+        loop {
+            const item = switch document.item(list, count) {
+                Option.none => break
+                Option.some(value) => value
+            }
+            const name = document.text(item)
+            const rule = Rule { document, index: document.table(name)? }
+            early !self.step(rule, name, count)? => Option.none
+            count += 1
+        }
+        Option.some(count > 0)
+    }
+}
+
+pub fn tick(folder: &[u8], time: u64) -> Option<bool> {
+    const file = join.leaf(folder, "alerts.toml")?
+    const size = switch load.size(&file) {
+        Option.none => 0
+        Option.some(value) => value.as<usize>()
+    }
+    early size == 0 => Option.some(true)
+    early size > 65536 => Option.none
+    let source = List.filled(size, zero)
+    early load.read(&file, &var source)? != size => Option.none
+    const key = hash.digest(&source)
+    const path = join.leaf(folder, "rules.state")?
+    let data = List.filled(total, zero)
+    let prior = List.filled(total + 1, zero)
+    const used = switch load.read(&path, &var prior) {
+        Option.none => 0
+        Option.some(value) => value
+    }
+    restore(&var data, &prior[..used], &key)
+    let job = Job { folder, now: time / second, data: &var data }
+    early !job.run(&source)? => Option.none
+    early &data[..total] == &prior[..used] => Option.some(true)
+    const stage = join.leaf(folder, "rules.stage")?
+    early !load.write(&stage, &data) => Option.none
+    switch fs.rename(&stage, &path) {
+        Result.err(error) => Option.none
+        Result.ok(code) => Option.some(code == 0)
+    }
+}
+
+fn restore(data: &var [u8], prior: &[u8], key: &[u8]) {
+    (&var data[..32]).copy(key)
+    early prior.len() != total || &prior[..32] != key
+    data.copy(prior)
+}

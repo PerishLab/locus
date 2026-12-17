@@ -1,0 +1,175 @@
+import wangluo.client.port
+import wangluo.edge.{meter, socket}
+import wangluo.name.text
+
+const blank: u8 = 0
+
+pub struct Pull {
+    pub status: u16
+    pub used: usize
+}
+
+Pull : Copy {}
+
+view Aim {
+    address: port.Address
+    base: &[u8]
+    token: &[u8]
+    wait: u64
+    route: &[u8]
+}
+
+fn due() -> Option<u64> {
+    meter.Meter.delay(15000)
+}
+
+fn number(raw: &[u8]) -> Option<u16> {
+    early raw.len() == 0 || raw.len() > 5 => Option.none
+    let value: u32 = 0
+    for at in 0..raw.len() {
+        const digit = raw[at].into<u32>()
+        early digit < 48 || digit > 57 => Option.none
+        value = value * 10 + digit - 48
+    }
+    early value > 65535 => Option.none
+    Option.some(value.as<u16>())
+}
+
+fn cut(raw: &[u8], mark: u8, start: usize) -> usize {
+    for index in start..raw.len() {
+        early raw[index] == mark => index
+    }
+    raw.len()
+}
+
+fn site(raw: &[u8]) -> Option<port.Address> {
+    const prefix: [u8; 7] = [104, 116, 116, 112, 58, 47, 47]
+    early raw.len() < prefix.len() || &raw[..prefix.len()] != &prefix => Option.none
+    const rest = &raw[prefix.len()..]
+    const stop = cut(rest, 47, 0)
+    const host = &rest[..stop]
+    const pivot = cut(host, 58, 0)
+    early pivot == 0 || pivot >= host.len() => Option.none
+    const name = (text.Source { bytes: &host[..pivot] }).host()?
+    Option.some(port.Address { host: name, port: number(&host[pivot + 1..])? })
+}
+
+fn gap(raw: &[u8], index: usize) -> bool {
+    const pair: [u8; 4] = [13, 10, 13, 10]
+    early index + 4 > raw.len() => false
+    &raw[index..index + 4] == &pair
+}
+
+fn skip(raw: &[u8]) -> usize {
+    for index in 0..raw.len() {
+        early gap(raw, index) => index + 4
+    }
+    0
+}
+
+fn code(raw: &[u8]) -> u16 {
+    const start = cut(raw, 32, 0)
+    early start + 4 > raw.len() => 0
+    switch number(&raw[start + 1..start + 4]) {
+        Option.none => 0
+        Option.some(value) => value
+    }
+}
+
+view Head {
+    label: &[u8]
+    token: &[u8]
+    route: &[u8]
+}
+
+fn head(part: Head, into: &var [u8]) -> Option<usize> {
+    let used = "GET ".write(into, 0)
+    early used + part.route.len() > into.len() => Option.none
+    (&var into[used..used + part.route.len()]).copy(part.route)
+    used += part.route.len()
+    used = " HTTP/1.0\r\nHost: ".write(&var into, used)
+    early used + part.label.len() + 2 > into.len() => Option.none
+    (&var into[used..used + part.label.len()]).copy(part.label)
+    used += part.label.len()
+    used = "\r\n".write(&var into, used)
+    early part.token.len() == 0 => Option.some("\r\n".write(&var into, used))
+    used = "Authorization: Bearer ".write(&var into, used)
+    early used + part.token.len() + 4 > into.len() => Option.none
+    (&var into[used..used + part.token.len()]).copy(part.token)
+    used += part.token.len()
+    Option.some("\r\n\r\n".write(&var into, used))
+}
+
+fn label(raw: &[u8]) -> Option<&[u8]> {
+    const prefix: [u8; 7] = [104, 116, 116, 112, 58, 47, 47]
+    early raw.len() < prefix.len() || &raw[..prefix.len()] != &prefix => Option.none
+    const rest = &raw[prefix.len()..]
+    const stop = cut(rest, 47, 0)
+    Option.some(&rest[..stop])
+}
+
+fn take(wire: &var socket.Stream, sink: &var [u8], wait: u64) -> usize {
+    let used: usize = 0
+    for step in 0..8192 {
+        early used >= sink.len() => break
+        const got = wire.read(&var sink[used..], wait)
+        early got.error != port.Error.none.raw() || got.count == 0 => break
+        used += got.count
+    }
+    used
+}
+
+pub fn fetch(base: &[u8], token: &[u8], route: &[u8], sink: &var [u8]) -> Pull {
+    const empty = Pull { status: 0, used: 0 }
+    const wait = switch due() {
+        Option.none => 0
+        Option.some(value) => value
+    }
+    early wait == 0 => empty
+    switch site(base) {
+        Option.none => empty
+        Option.some(address) => trade(Aim { address, base, token, wait, route }, sink)
+    }
+}
+
+fn trade(aim: Aim, sink: &var [u8]) -> Pull {
+    const empty = Pull { status: 0, used: 0 }
+    switch socket.Stream.open(aim.address) {
+        Result.err(error) => empty
+        Result.ok(opened) => {
+            let wire = opened
+            const got = call(&var wire, sink, aim)
+            wire.close()
+            got
+        }
+    }
+}
+
+fn call(wire: &var socket.Stream, sink: &var [u8], aim: Aim) -> Pull {
+    const empty = Pull { status: 0, used: 0 }
+    early wire.connect(aim.address, aim.wait) != port.Error.none.raw() => empty
+    let request: [u8; 1024] = [0; 1024]
+    switch label(aim.base) {
+        Option.none => empty
+        Option.some(name) => switch head(Head { label: name, token: aim.token, route: aim.route }, &var request) {
+            Option.none => empty
+            Option.some(n) => {
+                const sent = wire.write(&request[..n], aim.wait)
+                early sent.error != port.Error.none.raw() => empty
+                gather(wire, sink, aim.wait)
+            }
+        }
+    }
+}
+
+fn gather(wire: &var socket.Stream, sink: &var [u8], wait: u64) -> Pull {
+    let raw = List.filled(1048576, blank)
+    const n = take(wire, &var raw, wait)
+    const start = skip(&raw[..n])
+    early start == 0 || start > n => Pull { status: 0, used: 0 }
+    const status = code(&raw[..n])
+    const body = n - start
+    early body > sink.len() => Pull { status, used: 0 }
+    (&var sink[..body]).copy(&raw[start..n])
+    Pull { status, used: body }
+}

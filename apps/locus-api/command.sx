@@ -1,0 +1,63 @@
+import env
+import process
+
+const zero: u8 = 0
+
+fn take(data: &[u8]) -> List<u8> {
+    let result = List.filled(data.len(), zero)
+    (&var result).copy(data)
+    result
+}
+
+pub fn argument(index: usize) -> Option<List<u8>> {
+    let data = List.filled(4096, zero)
+    switch process.argument(index, &var data) {
+        Result.err(error) => Option.none
+        Result.ok(found) => Option.some(take(&data[..found?]))
+    }
+}
+
+pub fn flag(key: Text) -> bool {
+    for at in 1..process.count() {
+        early matches(at, key) => true
+    }
+    false
+}
+
+pub fn option(key: Text) -> Option<List<u8>> {
+    for at in 2..process.count() {
+        const name = argument(at)?
+        early &name == key => argument(at + 1)
+    }
+    Option.none
+}
+
+fn folder(name: Text) -> Option<List<u8>> {
+    let key: [u8; 16] = [zero; 16]
+    const width = name.write(&var key, 0)
+    let path = List.filled(4096, zero)
+    switch env.find(&key[..width], &var path[..4080]) {
+        Result.err(error) => Option.none
+        Result.ok(found) => {
+            const length = found?
+            early length == 0 => Option.none
+            const end = "/.locus".write(&var path, length)
+            Option.some(take(&path[..end]))
+        }
+    }
+}
+
+pub fn home() -> Option<List<u8>> {
+    early flag("--home") => option("--home")
+    switch folder("HOME") {
+        Option.some(path) => Option.some(path)
+        Option.none => folder("USERPROFILE")
+    }
+}
+
+fn matches(index: usize, key: Text) -> bool {
+    switch argument(index) {
+        Option.none => false
+        Option.some(word) => &word == key
+    }
+}

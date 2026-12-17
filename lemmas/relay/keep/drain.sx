@@ -1,0 +1,173 @@
+import fs
+import locus.{disk, spool}
+import relay.send.mark
+import relay.store.{admit, hold, join, store}
+import wenzi.json.tree
+
+const blank: u8 = 0
+
+pub view Source {
+    pub owner: &[u8]
+    pub folder: &[u8]
+    pub sink: &[u8]
+}
+
+Source : Copy {}
+
+pub struct Tally {
+    pub sources: usize
+    pub records: usize
+    pub rejected: usize
+    pub status: u8
+}
+
+Tally : Copy {}
+
+view Inlet {
+    space: &var hold.Space
+    owner: &[u8]
+    sink: &[u8]
+}
+
+fn trail(body: &[u8], into: &var [u8]) -> usize {
+    let nodes: [tree.Node; 64] = [tree.blank(); 64]
+    let scratch: [u8; 256] = [0; 256]
+    const document = tree.parse(body, &var nodes, &var scratch)
+    early !document.valid() => 0
+    let context: [u8; 8] = [0; 8]
+    let trace: [u8; 16] = [0; 16]
+    const a = "context".write(&var context, 0)
+    const b = "locus.trace".write(&var trace, 0)
+    const child = document.find(1, &context[..a])
+    switch child {
+        Option.none => 0
+        Option.some(index) => switch document.find(index, &trace[..b]) {
+            Option.none => 0
+            Option.some(key) => {
+                const raw = document.text(key)
+                early raw.len() > into.len() => 0
+                (&var into[..raw.len()]).copy(raw)
+                raw.len()
+            }
+        }
+    }
+}
+
+fn leaf(owner: &[u8]) -> Option<List<u8>> {
+    const extra: usize = 6
+    early owner.len() + extra > 256 => Option.none
+    let name = List.filled(owner.len() + extra, blank)
+    (&var name[..owner.len()]).copy(owner)
+    ".jsonl".write(&var name, owner.len())
+    Option.some(name)
+}
+
+struct Tape {
+    file: fs.File
+}
+
+Tape : Self {
+    fn extent(self: &Self) -> u64 {
+        switch fs.size(&self.file) {
+            Result.ok(size) => size
+            Result.err(fault) => 0
+        }
+    }
+    fn put(self: Self, at: u64, line: &[u8]) -> bool {
+        const result = fs.write(&self.file, at, line)
+        fs.close(self.file)
+        switch result {
+            Result.ok(size) => size == line.len()
+            Result.err(fault) => false
+        }
+    }
+}
+
+fn make(path: &[u8], line: &[u8]) -> bool {
+    switch fs.open(path, fs.Access.create) {
+        Result.ok(file) => (Tape { file }).put(0, line)
+        Result.err(error) => false
+    }
+}
+
+fn dump(path: &[u8], body: &[u8]) -> bool {
+    let line = List.filled(body.len() + 1, blank)
+    (&var line[..body.len()]).copy(body)
+    line[body.len()] = 10
+    switch fs.open(path, fs.Access.write) {
+        Result.ok(file) => {
+            let tape = Tape { file }
+            const at = tape.extent()
+            tape.put(at, &line)
+        }
+        Result.err(fault) => make(path, &line)
+    }
+}
+
+fn fold(code: u8, wave: Tally) -> Tally {
+    early code == 1 => Tally { sources: 1, records: wave.records + 1, ..wave }
+    early code == 3 => Tally { sources: 1, rejected: wave.rejected + 1, ..wave }
+    const status = pick(code == 0, wave.status, code)
+    Tally { sources: 0, status, ..wave }
+}
+
+Inlet : Self {
+    fn reject(self: Inlet, body: &[u8]) -> bool {
+        early self.sink.len() == 0 || !disk.persist(self.sink) => false
+        switch leaf(self.owner) {
+            Option.none => false
+            Option.some(name) => switch join.path(self.sink, &name) {
+                Option.none => false
+                Option.some(path) => dump(&path, body)
+            }
+        }
+    }
+    fn line(self: Inlet, body: &[u8]) -> u8 {
+        const at = switch admit.at(body) {
+            Option.none => 0
+            Option.some(value) => value
+        }
+        early at == 0 => 1
+        let hold: [u8; 256] = [0; 256]
+        const size = trail(body, &var hold)
+        const item = store.Item { at, trail: &hold[..size], body }
+        (store.Gate { space: self.space }).add(self.owner, item)
+    }
+    fn once(self: Inlet, source: &var spool.Spool) -> u8 {
+        let raw = List.filled(1048560, blank)
+        const n = source.peek(&var raw)
+        early n == 0 => 0
+        const body = &raw[..n.as<usize>()]
+        const status = self.line(body)
+        early status != 0 && status != 1 => status
+        early status == 1 && !self.reject(body) => 4
+        early !source.confirm() => 2
+        pick(status == 0, 1, 3).as<u8>()
+    }
+    fn take(self: Inlet, source: &var spool.Spool) -> Tally {
+        let wave = Tally { sources: 1, records: 0, rejected: 0, status: 0 }
+        for step in 0..65536 {
+            early wave.sources == 0 => break
+            wave = fold(self.once(source), wave)
+        }
+        Tally { sources: 1, ..wave }
+    }
+    fn finish(self: Inlet, reader: spool.Spool) -> Tally {
+        let live = reader
+        const tally = self.take(&var live)
+        early live.close() => tally
+        Tally { status: 2, ..tally }
+    }
+}
+
+pub fn ingest(source: Source, space: &var hold.Space) -> Tally {
+    early !mark.valid(source.owner) => Tally { sources: 1, records: 0, rejected: 0, status: 1 }
+    switch spool.attach(source.folder) {
+        Result.err(error) => Tally { sources: 1, records: 0, rejected: 0, status: 2 }
+        Result.ok(reader) => (Inlet { space, owner: source.owner, sink: source.sink }).finish(reader)
+    }
+}
+
+pub fn cycle(source: Source, space: &var hold.Space) -> Tally {
+    ingest(source, space)
+}

@@ -1,0 +1,48 @@
+pub enum Status: u8 {
+    gated = 1
+    queued = 2
+    delivered = 3
+    failed = 4
+    full = 5
+    refused = 6
+}
+
+Status : Copy {}
+
+pub struct Event {
+    pub status: Status
+    pub queued: u64
+    pub delivered: u64
+    pub failed: u64
+}
+
+Event : Copy {}
+
+pub fn start() -> Event {
+    Event { status: Status.gated, queued: 0, delivered: 0, failed: 0 }
+}
+
+Event : Self {
+    pub fn observe(self: &var Self, status: Status) -> Status {
+        self.status = status
+        switch status {
+            Status.gated => status
+            Status.queued => {
+                self.queued += 1
+                status
+            }
+            Status.delivered => {
+                self.delivered += 1
+                status
+            }
+            Status.failed | Status.full | Status.refused => {
+                self.failed += 1
+                status
+            }
+        }
+    }
+}
+
+pub interface Observer {
+    fn report(self: &var Self, outcome: Event)
+}

@@ -1,0 +1,16 @@
+import locus.frame
+
+pub const header: u64 = 16
+pub const unit: u64 = 1
+
+pub fn start(tail: u64, length: u64) -> u64 {
+    const remain = frame.width - tail % frame.width
+    early length + header > remain => tail + remain
+    tail
+}
+
+pub fn floor(size: u64, at: u64) -> u64 {
+    const end = at / frame.width + unit
+    early end <= size => 0
+    (end - size) * frame.width
+}

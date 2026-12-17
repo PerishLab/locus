@@ -1,0 +1,35 @@
+import enigma.hash
+import wenzi.hex
+
+const floor: usize = 1
+const ceiling: usize = 64
+
+fn span(byte: u8, low: u8, high: u8) -> bool {
+    byte >= low && byte <= high
+}
+
+fn mark(byte: u8) -> bool {
+    byte == 46 || byte == 45
+}
+
+fn allowed(byte: u8) -> bool {
+    span(byte, 48, 57) || span(byte, 97, 122) || mark(byte)
+}
+
+pub fn tag(word: Text, into: &var [u8]) -> usize {
+    word.write(into, 0)
+}
+
+pub fn digest(from: &[u8], sink: &var [u8]) -> Option<usize> {
+    const sum = hash.digest(from)
+    hex.encode(&sum, sink)
+}
+
+pub fn valid(name: &[u8]) -> bool {
+    early name.len() < floor || name.len() > ceiling => false
+    early name[0] == 46 || name[0] == 45 => false
+    for index in 0..name.len() {
+        early !allowed(name[index]) => false
+    }
+    true
+}

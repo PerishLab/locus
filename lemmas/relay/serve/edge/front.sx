@@ -1,0 +1,191 @@
+import locus.model.sample
+import relay.send.mark
+import relay.serve.edge.{batch, code, grant, receipt}
+import relay.serve.edge.sign.{desk, wire}
+import relay.serve.{exchange, route, select}
+import relay.serve.score.{report, write}
+import relay.store.hold
+import wangluo.name.text
+import wangluo.server.reader
+
+const zero: u8 = 0
+
+pub view Front {
+    pub folder: &[u8]
+    pub origin: &[u8]
+    pub keys: &[u8]
+    pub site: wire.Site
+    pub users: &var desk.Desk
+}
+
+struct Request {
+    owner: List<u8>
+    key: List<u8>
+    format: u8
+    write: bool
+}
+
+fn field(input: &reader.Reader, name: Text) -> Option<&[u8]> {
+    let key: [u8; 32] = [zero; 32]
+    const size = name.write(&var key, 0)
+    const raw = input.bytes()
+    const index = input.headers()
+    let start: usize = 0
+    let stop: usize = 0
+    for at in 0..index.count {
+        const span = index.load(at)
+        early !text.equal(&raw[span.start..span.end], &key[..size]) => continue
+        early start != 0 || span.stop == span.value => Option.none
+        start = span.value
+        stop = span.stop
+    }
+    Option.some(&raw[start..stop])
+}
+
+fn own(value: &[u8]) -> List<u8> {
+    let out = List.filled(value.len(), zero)
+    for index in 0..value.len() {
+        out[index] = value[index]
+    }
+    out
+}
+
+fn format(value: &[u8]) -> u8 {
+    early value.len() == 0 => 0
+    switch batch.encoding(value) {
+        Option.none => 2
+        Option.some(packed) => pick(packed, 1, 0).as<u8>()
+    }
+}
+
+fn request(input: &reader.Reader) -> Option<Request> {
+    const target = input.target()
+    early input.method() == "GET" && target.len() > 16 && &target[..16] == "/api/v1/metrics?" => measure(&target[16..])
+    early target.len() < 15 || &target[..14] != "/api/v1/atoms?" => Option.none
+    const raw = &target[14..]
+    const window = select.read(raw)?
+    const owner = window.part(raw, 0)
+    early !mark.valid(owner) => Option.none
+    const write = input.method() == "POST"
+    early !write && input.method() != "GET" => Option.none
+    const key = field(input, "idempotency-key")?
+    const mode = switch field(input, "content-encoding") {
+        Option.none => 2
+        Option.some(value) => format(value)
+    }
+    Option.some(Request { owner: own(owner), key: own(key), format: mode, write })
+}
+
+fn measure(raw: &[u8]) -> Option<Request> {
+    const window = select.measure(raw)?
+    Option.some(Request { owner: own(window.part(raw, 0)), key: own(&raw[..0]), format: 3, write: false })
+}
+
+fn score(folder: &[u8], raw: &[u8], out: &var [u8]) -> Option<usize> {
+    let data = List.filled(1048576, zero)
+    const size = (route.Query { folder, raw }).measure(&var data)?
+    report.make(raw, &data[..size], out)
+}
+
+async fn send(peer: &var exchange.Peer, folder: &[u8], raw: &[u8]) -> Result<usize, Fault> {
+    let out = List.filled(2097152, zero)
+    const size = switch score(folder, raw, &var out) {
+        Option.none => 0
+        Option.some(count) => count
+    }
+    early size == 0 => peer.answer("HTTP/1.1 422 Unprocessable Content\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n").await
+    peer.answer("HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: application/json\r\n\r\n").await?
+    peer.link.send(&out[..size]).await
+}
+
+Front : Self {
+    fn visit(self: &var Self, input: &reader.Reader, line: &var write.Line) -> Option<bool> {
+        const site = self.site
+        early site.client.len() == 0 => Option.none
+        const now = sample.now()? / 1000000000
+        const permit = grant.Grant { origin: self.origin, keys: self.keys, folder: self.folder, now }
+        const visit = desk.Visit { site, permit, fields: field(input, "cookie")? }
+        const path = input.target()
+        early input.method() == "GET" && path == "/auth/login" => self.users.begin(visit, line)
+        early input.method() == "GET" && path.len() > 15 && &path[..15] == "/auth/callback?" => self.users.finish(visit, &path[15..], line)
+        early input.method() != "POST" || path != "/auth/logout" => Option.none
+        early field(input, "origin")? != site.origin => Option.none
+        self.users.end(visit)
+        wire.finish(&path[..0], line, 0)
+        Option.some(!line.full)
+    }
+    async fn redirect(self: &var Self, peer: &var exchange.Peer, input: &reader.Reader) -> Result<usize, Fault> {
+        let data = List.filled(16384, zero)
+        let line = write.Line { data: &var data, size: 0, full: false }
+        const valid = switch self.visit(input, &var line) {
+            Option.none => false
+            Option.some(done) => done
+        }
+        early !valid => peer.answer(code.reply(401)).await
+        peer.link.send(&line.data[..line.size]).await
+    }
+    fn status(self: &Self, input: &reader.Reader, item: &Request) -> Option<u16> {
+        const value = field(input, "authorization")?
+        const now = sample.now()? / 1000000000
+        const permit = grant.Grant { origin: self.origin, keys: self.keys, folder: self.folder, now }
+        early !item.write && value.len() == 0 => self.session(input, permit, &item.owner)
+        early !permit.admit(value, &item.owner, item.write)? => Option.some(403)
+        Option.some(200)
+    }
+    fn session(self: &Self, input: &reader.Reader, permit: grant.Grant, owner: &[u8]) -> Option<u16> {
+        const visit = desk.Visit { site: self.site, permit, fields: field(input, "cookie")? }
+        early !self.users.admit(visit, owner)? => Option.some(403)
+        Option.some(200)
+    }
+    fn save(self: &var Self, item: &Request, body: &[u8]) -> u16 {
+        switch route.open(self.folder) {
+            Option.none => 503
+            Option.some(found) => self.store(found, item, body)
+        }
+    }
+    fn store(self: &var Self, source: hold.Space, item: &Request, body: &[u8]) -> u16 {
+        let space = source
+        let sink = receipt.Sink { space: &var space, folder: self.folder }
+        const data = batch.Batch { owner: &item.owner, key: &item.key, body }
+        const result = sink.send(data)
+        early !space.close() => 503
+        switch result {
+            Option.none => 400
+            Option.some(value) => value
+        }
+    }
+    fn submit(self: &var Self, item: &Request, body: &[u8]) -> u16 {
+        early item.format == 0 => self.save(item, body)
+        let data = List.filled(batch.expanded + 1, zero)
+        switch batch.unpack(body, &var data) {
+            Result.err(value) => value
+            Result.ok(size) => self.save(item, &data[..size])
+        }
+    }
+    async fn accept(self: &var Self, peer: &var exchange.Peer, input: &var reader.Reader, item: &Request) -> Result<usize, Fault> {
+        const status = switch self.status(input, item) {
+            Option.none => 401
+            Option.some(value) => value
+        }
+        early status != 200 => peer.answer(code.reply(status)).await
+        early item.format == 3 => send(peer, self.folder, &input.target()[16..]).await
+        early !item.write => peer.query(input, self.folder).await
+        early item.key.len() == 0 => peer.answer(code.reply(400)).await
+        early item.format == 2 => peer.answer(code.reply(415)).await
+        const limit = pick(item.format == 1, batch.compressed, batch.expanded)
+        let data = List.filled(limit, zero)
+        const result = switch peer.body(input, &var data).await {
+            Result.err(error) => 413
+            Result.ok(size) => self.submit(item, &data[..size])
+        }
+        peer.answer(code.reply(result)).await
+    }
+    pub async fn serve(self: &var Self, peer: &var exchange.Peer, input: &var reader.Reader) -> Result<usize, Fault> {
+        const target = input.target()
+        early target.len() >= 6 && &target[..6] == "/auth/" => self.redirect(peer, input).await
+        switch request(input) {
+            Option.none => peer.answer(code.reply(400)).await
+            Option.some(item) => self.accept(peer, input, &item).await
+        }
+    }
+}

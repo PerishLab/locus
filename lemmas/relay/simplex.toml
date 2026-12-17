@@ -1,0 +1,14 @@
+schema = "simplex.lemma/v1"
+
+[lemma]
+scope = "perish"
+name = "relay"
+version = "0.32.0"
+channel = "stable"
+
+[dependencies]
+wenzi = { scope = "perish", name = "wenzi", version = "0.2.0", channel = "stable" }
+enigma = { scope = "perish", name = "enigma", version = "0.3.1", channel = "stable" }
+wangluo = { scope = "perish", name = "wangluo", version = "0.4.0", channel = "stable" }
+keel = { scope = "perish", name = "keel", version = "0.35.0", channel = "stable" }
+locus = { workspace = "*" }

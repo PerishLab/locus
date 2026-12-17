@@ -1,0 +1,4 @@
+schema = "simplex.workspace/v1"
+lemmas = ["locus", "relay", "derive"]
+apps = ["locus", "locus-api"]
+terms = ["api", "gzip"]

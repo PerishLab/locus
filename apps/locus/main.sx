@@ -1,0 +1,93 @@
+import command
+import deliver
+import derive.query
+import help
+import read
+import write
+
+fn lookup(count: usize) -> i64 {
+    early count < 3 => write.error("query requires ROLE", write.invalid)
+    const role = command.argument(2)
+    switch role {
+        Option.none => write.error("query requires ROLE", write.invalid)
+        Option.some(role) => extra(&role, command.argument(3))
+    }
+}
+
+fn extra(role: &[u8], key: Option<List<u8>>) -> i64 {
+    switch key {
+        Option.none => read.ask(query.Select { role, key: &role[..0] })
+        Option.some(key) => {
+            early flag(&key) => read.ask(query.Select { role, key: &role[..0] })
+            read.ask(query.Select { role, key: &key })
+        }
+    }
+}
+
+fn window(raw: &[u8]) -> bool {
+    raw == "--from" || raw == "--to" || raw == "--select"
+}
+
+fn flag(raw: &[u8]) -> bool {
+    raw == "--api" || raw == "--producer" || window(raw)
+}
+
+fn seed(count: usize) -> Option<List<u8>> {
+    early count < 4 => Option.none
+    const word = command.argument(2)?
+    early &word != "--seed" => Option.none
+    command.argument(3)
+}
+
+fn mark(byte: u8, at: usize, cut: usize) -> usize {
+    early cut != 0 => cut
+    early byte == 61 => at
+    cut
+}
+
+fn split(seed: &[u8]) -> i64 {
+    let cut: usize = 0
+    for index in 0..seed.len() {
+        cut = mark(seed[index], index, cut)
+    }
+    early cut == 0 || cut + 1 >= seed.len() => write.error("seed is not ROLE=KEY", write.invalid)
+    const role = &seed[..cut]
+    const rest = &seed[cut + 1..]
+    const skip = pick(role.len() >= 8 && &role[..8] == "context.", 8, 0).as<usize>()
+    read.forest(query.Select { role: &role[skip..], key: rest })
+}
+
+fn tree(count: usize) -> i64 {
+    switch seed(count) {
+        Option.none => write.error("tree requires --seed CONDITION", write.invalid)
+        Option.some(value) => split(&value)
+    }
+}
+
+fn dispatch(verb: command.Verb, count: usize) -> i64 {
+    early verb == command.Verb.help => help.run()
+    early verb == command.Verb.deliver => deliver.run(count)
+    early command.help() => help.run()
+    early verb == command.Verb.query => lookup(count)
+    early verb == command.Verb.span => read.held()
+    early verb == command.Verb.tree => tree(count)
+    early verb == command.Verb.inspect => read.scan()
+    early verb == command.Verb.study => read.study()
+    early verb == command.Verb.score => read.gauge()
+    early verb == command.Verb.hook => read.hook()
+    early verb == command.Verb.grade => read.rank()
+    write.error("unknown command, see locus --help", write.invalid)
+}
+
+pub fn main() -> i64 {
+    const count = command.count()
+    early count <= 1 => help.run()
+    let raw: [u8; 16] = [0; 16]
+    switch command.word(1, &var raw) {
+        Option.none => write.error("invalid arguments, see locus --help", write.invalid)
+        Option.some(size) => switch command.code(&raw[..size]) {
+            Option.none => write.error("unknown command, see locus --help", write.invalid)
+            Option.some(verb) => dispatch(verb, count)
+        }
+    }
+}

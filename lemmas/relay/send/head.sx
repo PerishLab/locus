@@ -1,0 +1,51 @@
+import mark
+import wangluo.wire.code
+
+pub struct Pack {
+    pub used: usize
+    pub count: usize
+}
+
+pub view Bank {
+    pub data: &var [u8]
+    pub spans: &var [code.Span]
+}
+
+fn put(pack: &var Pack, bank: Bank, name: &[u8], value: &[u8]) -> bool {
+    early pack.count >= bank.spans.len() => false
+    const start = pack.used
+    const end = start + name.len()
+    const stop = end + value.len()
+    early stop > bank.data.len() => false
+    (&var bank.data[start..end]).copy(name)
+    (&var bank.data[end..stop]).copy(value)
+    bank.spans[pack.count] = code.Span { start, end, value: end, stop }
+    pack.used = stop
+    pack.count += 1
+    true
+}
+
+pub fn key(from: &[u8], sink: &var [u8]) -> Option<usize> {
+    mark.digest(from, sink)
+}
+
+pub fn table(bank: Bank, bearer: &[u8], token: &[u8], gzip: bool) -> Option<Pack> {
+    let pack = Pack { used: 0, count: 0 }
+    let name: [u8; 32] = [0; 32]
+    let value: [u8; 32] = [0; 32]
+    const a = mark.tag("authorization", &var name)
+    early !put(&var pack, bank, &name[..a], bearer) => Option.none
+    const b = mark.tag("idempotency-key", &var name)
+    early !put(&var pack, bank, &name[..b], token) => Option.none
+    const c = mark.tag("content-type", &var name)
+    const d = mark.tag("application/x-ndjson", &var value)
+    early !put(&var pack, bank, &name[..c], &value[..d]) => Option.none
+    const e = mark.tag("content-encoding", &var name)
+    const f = mark.tag("gzip", &var value)
+    early gzip && !put(&var pack, bank, &name[..e], &value[..f]) => Option.none
+    Option.some(pack)
+}
+
+pub fn view(bank: Bank, pack: Pack) -> code.Table {
+    code.Table { data: &bank.data[..pack.used], spans: &bank.spans[..pack.count] }
+}

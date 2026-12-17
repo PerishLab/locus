@@ -1,0 +1,36 @@
+const slash: u8 = 47
+const back: u8 = 92
+const blank: u8 = 0
+const limit: usize = 4095
+
+fn ends(folder: &[u8]) -> bool {
+    const tail = folder[folder.len() - 1]
+    tail == slash || tail == back
+}
+
+fn pad(folder: &[u8]) -> usize {
+    early ends(folder) => 0
+    1
+}
+
+pub fn path(folder: &[u8], leaf: &[u8]) -> Option<List<u8>> {
+    early folder.len() == 0 || leaf.len() == 0 => Option.none
+    const gap = pad(folder)
+    const total = folder.len() + gap + leaf.len()
+    early total > limit => Option.none
+    let out = List.filled(total, blank)
+    early out.len() != total => Option.none
+    (&var out[..folder.len()]).copy(folder)
+    const start = folder.len() + gap
+    for index in folder.len()..start {
+        out[index] = slash
+    }
+    (&var out[start..total]).copy(leaf)
+    Option.some(out)
+}
+
+pub fn leaf(folder: &[u8], name: Text) -> Option<List<u8>> {
+    let raw: [u8; 32] = [blank; 32]
+    const used = name.write(&var raw, 0)
+    path(folder, &raw[..used])
+}

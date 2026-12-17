@@ -1,0 +1,109 @@
+import enigma.hash
+import fs
+import locus.disk
+import locus.model.sample
+import relay.serve.score.write
+import relay.store.{join, load}
+
+const blank: u8 = 0
+
+pub struct State {
+    pub time: u64
+    pub delay: u64
+    pub errors: u64
+    pub lost: u64
+}
+
+State : Copy {}
+
+pub fn save(folder: &[u8], state: State) -> bool {
+    early folder.len() > 4000 => false
+    const path = disk.path(folder, "alerts.state")
+    const stage = disk.path(folder, "alerts.stage")
+    let data: [u8; 32] = [0; 32]
+    disk.put(&var data, 0, state.time)
+    disk.put(&var data, 8, state.delay)
+    disk.put(&var data, 16, state.errors)
+    disk.put(&var data, 24, state.lost)
+    early !load.write(&stage, &data) => false
+    switch fs.rename(&stage, &path) {
+        Result.err(error) => false
+        Result.ok(result) => result == 0
+    }
+}
+
+fn check(state: State, now: u64) -> Text {
+    early state.delay == 0 || state.delay > 86400000000000 => "{\"evaluator\":\"invalid\"}\n"
+    early now < state.time || now - state.time > state.delay * 2 => "{\"evaluator\":\"stopped\",\"stale_rules\":2,\"backlog\":0}\n"
+    early state.errors > 0 && state.lost > 0 => "{\"evaluator\":\"running\",\"backlog\":0,\"active\":[\"cycle.failed\",\"atom.rejected\"]}\n"
+    early state.errors > 0 => "{\"evaluator\":\"running\",\"backlog\":0,\"active\":[\"cycle.failed\"]}\n"
+    early state.lost > 0 => "{\"evaluator\":\"running\",\"backlog\":0,\"active\":[\"atom.rejected\"]}\n"
+    "{\"evaluator\":\"running\",\"backlog\":0,\"active\":[]}\n"
+}
+
+pub fn report(folder: &[u8]) -> Option<Text> {
+    const path = join.leaf(folder, "alerts.state")?
+    let data: [u8; 33] = [0; 33]
+    const size = switch load.read(&path, &var data) {
+        Option.none => 0
+        Option.some(count) => count
+    }
+    early size == 0 => Option.some("{\"evaluator\":\"unobserved\",\"backlog\":0}\n")
+    early size != 32 => Option.none
+    const state = State { time: disk.get(&data, 0), delay: disk.get(&data, 8), errors: disk.get(&data, 16), lost: disk.get(&data, 24) }
+    Option.some(check(state, sample.now()?))
+}
+
+fn phase(value: u64) -> Text {
+    early value == 1 => "normal"
+    early value == 2 => "pending"
+    outcome(value)
+}
+
+fn outcome(value: u64) -> Text {
+    early value == 3 => "firing"
+    "unknown"
+}
+
+fn emit(raw: &[u8], line: &var write.Line, index: usize) {
+    const size = raw[0].as<usize>()
+    line.full = line.full || size > 63
+    early line.full
+    line.comma(index != 0)
+    line.quote(&raw[1..1 + size])
+    line.text(":{\"evaluated\":")
+    line.count(disk.get(raw, 64))
+    line.text(",\"since\":")
+    line.count(disk.get(raw, 72))
+    line.text(",\"phase\":\"")
+    line.text(phase(disk.get(raw, 80)))
+    line.text("\"}")
+}
+
+pub fn render(folder: &[u8], output: &var [u8]) -> Option<usize> {
+    const end = report(folder)?.write(output, 0)
+    early end < 2 => Option.none
+    const file = join.leaf(folder, "alerts.toml")?
+    const size = switch load.size(&file) {
+        Option.none => 0
+        Option.some(value) => value.as<usize>()
+    }
+    early size == 0 => Option.some(end)
+    early size > 65536 => Option.none
+    let source = List.filled(size, blank)
+    early load.read(&file, &var source)? != size => Option.none
+    const key = hash.digest(&source)
+    const path = join.leaf(folder, "rules.state")?
+    let data: [u8; 3105] = [0; 3105]
+    early load.read(&path, &var data)? != 3104 || &data[..32] != &key[..32] => Option.none
+    let line = write.Line { data: output, size: end - 2, full: false }
+    line.text(",\"rules\":{")
+    for index in 0..32 {
+        const start = 32 + index * 96
+        early data[start] == 0 => break
+        emit(&data[start..start + 96], &var line, index)
+    }
+    line.text("}}\n")
+    early line.full => Option.none
+    Option.some(line.size)
+}

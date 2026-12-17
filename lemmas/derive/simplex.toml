@@ -1,0 +1,11 @@
+schema = "simplex.lemma/v1"
+
+[lemma]
+scope = "perish"
+name = "derive"
+version = "0.32.0"
+channel = "stable"
+
+[dependencies]
+wenzi = { scope = "perish", name = "wenzi", version = "0.2.0", channel = "stable" }
+locus = { workspace = "*" }

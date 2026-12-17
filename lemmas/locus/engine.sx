@@ -1,0 +1,77 @@
+import locus.{disk, spool}
+import locus.model.{atom, check, event, policy, sample, seed}
+
+const zero: u8 = 0
+
+struct Queue {
+    data: List<u8>
+    head: usize
+    tail: usize
+}
+
+pub struct Engine {
+    queue: Queue
+    keys: seed.Seed
+    check: check.Check
+    rule: policy.Policy
+    pub event: event.Event
+}
+
+pub fn open(rule: policy.Policy, instance: u64) -> Option<Engine> {
+    early !rule.valid() => Option.none
+    const queue = Queue { data: List.filled(rule.limit, zero), head: 0, tail: 0 }
+    const keys = seed.Seed { instance, sequence: 0 }
+    Option.some(Engine { queue, keys, check: check.open(), rule, event: event.start() })
+}
+
+pub fn start(rule: policy.Policy) -> Option<Engine> {
+    const instance = sample.instance()?
+    open(rule, instance)
+}
+
+Queue : Self {
+    fn offer(self: &var Self, item: atom.Atom, keys: &var seed.Seed) -> event.Status {
+        const start = self.tail + 8
+        early start + 192 > self.data.len() => event.Status.full
+        const count = item.encode(keys, &var self.data[start..])
+        early count == 0 => event.Status.full
+        early count > 1048560 => event.Status.refused
+        disk.put(&var self.data, self.tail, count.as<u64>())
+        self.tail = start + count
+        event.Status.queued
+    }
+    fn flush(self: &var Self, target: &var spool.Spool) -> bool {
+        const start = self.head + 8
+        const end = start + disk.get(&self.data, self.head).as<usize>()
+        early !target.push(&self.data[start..end]) => false
+        self.head = end
+        true
+    }
+}
+
+Engine : Self {
+    pub fn notify(self: &Self, observer: &var event.Observer) {
+        observer.report(self.event)
+    }
+    pub fn record(self: &var Self, item: atom.Atom) -> event.Status {
+        early !self.rule.enabled => self.event.observe(event.Status.gated)
+        early !self.check.accepts(item) => self.event.observe(event.Status.refused)
+        const status = self.queue.offer(item, &var self.keys)
+        self.event.observe(status)
+    }
+    fn failed(self: &var Self) -> bool {
+        self.event.observe(event.Status.failed)
+        false
+    }
+    pub fn settle(self: &var Self, target: &var spool.Spool) -> bool {
+        early !target.accepts(self.rule.size, self.rule.local) => self.failed()
+        loop {
+            early self.queue.head == self.queue.tail => break
+            early !self.queue.flush(target) => self.failed()
+            self.event.observe(event.Status.delivered)
+        }
+        self.queue.head = 0
+        self.queue.tail = 0
+        true
+    }
+}

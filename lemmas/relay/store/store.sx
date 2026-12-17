@@ -1,0 +1,259 @@
+import admit
+import enigma.hash
+import form
+import hold
+import keel.space.model.{field, key, query, record, tuple}
+import relay.send.mark
+import relay.when
+
+const blank: u8 = 0
+
+pub view Item {
+    pub at: u64
+    pub trail: &[u8]
+    pub body: &[u8]
+}
+
+Item : Copy {}
+
+pub struct Fetch {
+    pub status: u8
+    pub count: usize
+    pub used: usize
+}
+
+Fetch : Copy {}
+
+pub view Part {
+    pub owner: &[u8]
+    pub rank: u64
+    pub slot: u64
+}
+
+Part : Copy {}
+
+pub view Gate {
+    pub space: &var hold.Space
+}
+
+pub view Flow {
+    pub filter: admit.Filter
+    pub sink: &var [u8]
+    pub used: usize
+}
+
+view Row {
+    item: &record.Record
+}
+
+fn word(raw: &[u8; 32]) -> u64 {
+    let value: u64 = 0
+    for index in 0..8 {
+        value = (value << 8) | raw[index].as<u64>()
+    }
+    value
+}
+
+pub fn rank(body: &[u8]) -> u64 {
+    const sum = hash.digest(body)
+    word(&sum)
+}
+
+fn pieces(size: usize) -> usize {
+    early size == 0 => 0
+    (size + form.chunk - 1) / form.chunk
+}
+
+pub fn accept(status: u8) -> u8 {
+    early status == field.Status.taken.raw() => field.Status.none.raw()
+    status
+}
+
+fn atom(owner: &[u8], item: Item, rank: u64, count: u64) -> Option<record.Record> {
+    let row = record.open()
+    row = row.push(field.words(owner))?
+    row = row.push(field.time(item.at))?
+    row = row.push(field.whole(rank))?
+    row = row.push(field.words(item.trail))?
+    row = row.push(field.whole(item.body.len().as<u64>()))?
+    row = row.push(field.whole(count))?
+    Option.some(row)
+}
+
+fn piece(part: Part, chunk: &[u8]) -> Option<record.Record> {
+    let row = record.open()
+    row = row.push(field.words(part.owner))?
+    row = row.push(field.whole(part.rank))?
+    row = row.push(field.whole(part.slot))?
+    row = row.push(field.raw(chunk))?
+    Option.some(row)
+}
+
+fn keys(owner: &[u8], rank: u64, slot: u64) -> Option<tuple.Tuple> {
+    let out = tuple.open()
+    out = out.push(field.words(owner))?
+    out = out.push(field.whole(rank))?
+    out = out.push(field.whole(slot))?
+    Option.some(out)
+}
+
+fn copy(sink: &var [u8], used: usize, body: &[u8]) -> Option<usize> {
+    early used + body.len() + 1 > sink.len() => Option.none
+    (&var sink[used..used + body.len()]).copy(body)
+    sink[used + body.len()] = 10
+    Option.some(used + body.len() + 1)
+}
+
+Row : Self {
+    fn stamp(self: Row) -> Option<u64> {
+        const value = self.item.at(1)?
+        value.time()
+    }
+    fn whole(self: Row, slot: usize) -> Option<u64> {
+        const value = self.item.at(slot)?
+        value.whole()
+    }
+    fn head(self: Row) -> Option<tuple.Tuple> {
+        let out = tuple.open()
+        out = out.push(self.item.at(0)?)?
+        out = out.push(self.item.at(1)?)?
+        out = out.push(self.item.at(2)?)?
+        Option.some(out)
+    }
+    fn stale(self: Row, floor: u64) -> bool {
+        switch self.item.at(1) {
+            Option.none => false
+            Option.some(value) => switch value.time() {
+                Option.none => false
+                Option.some(at) => when.day(at) < floor
+            }
+        }
+    }
+}
+
+Gate : Self {
+    fn put(self: Gate, table: u16, row: &record.Record) -> u8 {
+        self.space.insert(table, row)
+    }
+    fn drop(self: Gate, table: u16, primary: &tuple.Tuple) -> u8 {
+        self.space.delete(table, primary)
+    }
+    fn split(self: Gate, owner: &[u8], rank: u64, body: &[u8]) -> u8 {
+        const count = pieces(body.len())
+        for slot in 0..count {
+            const start = slot * form.chunk
+            const stop = pick(start + form.chunk < body.len(), start + form.chunk, body.len())
+            const part = Part { owner, rank, slot: slot.as<u64>() }
+            const status = switch piece(part, &body[start..stop]) {
+                Option.none => field.Status.shape.raw()
+                Option.some(row) => accept(self.put(form.parts, &row))
+            }
+            early status != field.Status.none.raw() => status
+        }
+        field.Status.none.raw()
+    }
+    pub fn add(self: Gate, owner: &[u8], item: Item) -> u8 {
+        early !mark.valid(owner) => field.Status.shape.raw()
+        const value = rank(item.body)
+        const status = self.split(owner, value, item.body)
+        early status != field.Status.none.raw() => status
+        const count = pieces(item.body.len()).as<u64>()
+        switch atom(owner, item, value, count) {
+            Option.none => field.Status.shape.raw()
+            Option.some(row) => accept(self.put(form.atoms, &row))
+        }
+    }
+    fn chunk(self: Gate, part: Part, into: &var [u8]) -> Option<usize> {
+        const need = keys(part.owner, part.rank, part.slot)?
+        const got = self.space.find(form.parts, &need)
+        early got.status != field.Status.none.raw() || !got.found => Option.none
+        const value = got.record.at(3)?
+        const raw = value.slice()
+        early raw.len() > into.len() => Option.none
+        (&var into[..raw.len()]).copy(raw)
+        Option.some(raw.len())
+    }
+    fn gather(self: Gate, part: Part, count: usize, into: &var [u8]) -> Option<usize> {
+        let used: usize = 0
+        for slot in 0..count {
+            const item = Part { slot: slot.as<u64>(), ..part }
+            const size = self.chunk(item, &var into[used..])?
+            used += size
+        }
+        Option.some(used)
+    }
+    fn emit(self: Gate, item: &record.Record, flow: Flow) -> Option<usize> {
+        const owner = item.at(0)?
+        const row = Row { item }
+        const at = row.stamp()?
+        const rank = row.whole(2)?
+        const size = row.whole(4)?.as<usize>()
+        const count = row.whole(5)?.as<usize>()
+        let body = List.filled(size, blank)
+        const part = Part { owner: owner.slice(), rank, slot: 0 }
+        const got = self.gather(part, count, &var body[..size])?
+        early got != size => Option.none
+        early !admit.body(flow.filter, owner.slice(), at, &body[..size]) => Option.some(flow.used)
+        copy(flow.sink, flow.used, &body[..size])
+    }
+    fn scan(self: Gate) -> query.Page {
+        const tag = key.Tag { table: form.atoms, code: 1 }
+        switch self.space.scan(tag) {
+            Option.none => query.empty(field.Status.shape.raw())
+            Option.some(opened) => self.space.run(&opened)
+        }
+    }
+    fn step(self: Gate, item: &record.Record, flow: Flow) -> Fetch {
+        switch self.emit(item, flow) {
+            Option.none => Fetch { status: field.Status.bound.raw(), count: 0, used: flow.used }
+            Option.some(next) => Fetch { status: field.Status.none.raw(), count: pick(next > flow.used, 1, 0).as<usize>(), used: next }
+        }
+    }
+    fn pull(self: Gate, item: Option<record.Record>, flow: Flow) -> Fetch {
+        switch item {
+            Option.none => Fetch { status: field.Status.corrupt.raw(), count: 0, used: flow.used }
+            Option.some(row) => self.step(&row, flow)
+        }
+    }
+    pub fn read(self: Gate, filter: admit.Filter, sink: &var [u8]) -> Fetch {
+        const page = self.scan()
+        early page.status != field.Status.none.raw() => Fetch { status: page.status, count: 0, used: 0 }
+        let used: usize = 0
+        let count: usize = 0
+        let status = field.Status.none.raw()
+        for spot in 0..page.count {
+            early status != field.Status.none.raw() => break
+            const item = self.space.row(&page, form.atoms, spot)
+            const out = self.pull(item, Flow { filter, sink, used })
+            status = out.status
+            count += out.count
+            used = out.used
+        }
+        Fetch { status, count, used }
+    }
+    fn purge(self: Gate, item: &record.Record, floor: u64) -> u8 {
+        const row = Row { item }
+        early !row.stale(floor) => field.Status.none.raw()
+        switch row.head() {
+            Option.none => field.Status.shape.raw()
+            Option.some(primary) => self.drop(form.atoms, &primary)
+        }
+    }
+    fn cull(self: Gate, item: Option<record.Record>, floor: u64) -> u8 {
+        switch item {
+            Option.none => field.Status.corrupt.raw()
+            Option.some(row) => self.purge(&row, floor)
+        }
+    }
+    pub fn retain(self: Gate, floor: u64) -> u8 {
+        const page = self.scan()
+        early page.status != field.Status.none.raw() => page.status
+        let status = field.Status.none.raw()
+        for spot in 0..page.count {
+            early status != field.Status.none.raw() => break
+            const item = self.space.row(&page, form.atoms, spot)
+            status = self.cull(item, floor)
+        }
+        status
+    }
+}

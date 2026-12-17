@@ -1,0 +1,66 @@
+import relay.serve.edge.{front, rule}
+import relay.serve.edge.sign.{desk, wire}
+import relay.serve.exchange
+import wangluo.edge.server
+import wangluo.name.text
+import wangluo.server.{policy, reader}
+
+fn create() -> Result<reader.Reader, Fault> {
+    const limits = policy.Limits { line: 4096, count: 64, bytes: 16384, body: 1048576 }
+    switch reader.Reader.create(32768, limits) {
+        Option.none => Result.err(Fault.full)
+        Option.some(input) => Result.ok(input)
+    }
+}
+
+fn plan(input: &reader.Reader) -> Text {
+    early input.method() == "GET" && input.target() == "/health" => "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 15\r\n\r\n{\"status\":\"ok\"}"
+    "HTTP/1.1 404 Not Found\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n"
+}
+
+fn admit(rules: &rule.Rule, input: &reader.Reader) -> bool {
+    early rules.count == 0 => true
+    let key: [u8; 32] = [0; 32]
+    const size = "authorization".write(&var key, 0)
+    const fields = input.headers()
+    const raw = input.bytes()
+    let found = false
+    for at in 0..fields.count {
+        const span = fields.load(at)
+        early !text.equal(&raw[span.start..span.end], &key[..size]) => continue
+        early found || !rules.admit(&raw[span.value..span.stop]) => false
+        found = true
+    }
+    found
+}
+
+async fn query(peer: &var exchange.Peer, input: &reader.Reader, folder: &[u8], rules: &rule.Rule) -> Result<usize, Fault> {
+    early admit(rules, input) => peer.query(input, folder).await
+    peer.answer("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nContent-Type: application/json\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{\"error\":\"request.unauthorized\"}").await
+}
+
+fn atoms(target: &[u8]) -> bool {
+    early target == "/api/v1/atoms" => true
+    target.len() >= 14 && &target[..14] == "/api/v1/atoms?"
+}
+
+pub async fn send(link: &var server.Link, folder: &[u8], rules: &rule.Rule) -> Result<usize, Fault> {
+    let input = create()?
+    early link.next(&var input).await? != policy.Step.head.raw() => Result.err(Fault.fault)
+    let peer = exchange.Peer { link }
+    early input.method() == "POST" && input.target() == "/api/v1/spools" => peer.register(&var input, folder).await
+    early input.method() == "GET" && atoms(input.target()) => query(&var peer, &input, folder, rules).await
+    let data: [u8; 256] = [0; 256]
+    const end = plan(&input).write(&var data, 0)
+    peer.link.send(&data[..end]).await
+}
+
+pub async fn remote(link: &var server.Link, folder: &[u8], edge: &rule.Edge, users: &var desk.Desk) -> Result<usize, Fault> {
+    let input = create()?
+    early link.next(&var input).await? != policy.Step.head.raw() => Result.err(Fault.fault)
+    let peer = exchange.Peer { link }
+    early input.target() == "/health" => peer.answer(plan(&input)).await
+    const site = wire.Site { client: &edge.client.name, origin: &edge.client.site, host: &edge.origin }
+    let scope = front.Front { site, users, folder, origin: &edge.origin, keys: &edge.keys }
+    scope.serve(&var peer, &var input).await
+}

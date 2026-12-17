@@ -1,0 +1,292 @@
+import wenzi.json.scan
+
+const wide: usize = 1048576
+const deep: u8 = 16
+
+pub struct Form {
+    at: usize
+    depth: u8
+    hold: u8
+    need: u16
+    stack: [u8; 16]
+    mark: [u16; 16]
+}
+
+fn same(slice: &[u8], name: Text) -> bool {
+    let key: [u8; 16] = [0; 16]
+    const n = name.write(&var key, 0)
+    slice == &key[..n]
+}
+
+fn code(slice: &[u8], name: Text, mark: u8) -> u8 {
+    pick(same(slice, name), mark, 0)
+}
+
+fn pair(slice: &[u8], first: Text, second: Text) -> u8 {
+    early same(slice, first) => 1
+    code(slice, second, 2)
+}
+
+fn query(slice: &[u8]) -> u8 {
+    early same(slice, "producer") => 1
+    early same(slice, "name") => 2
+    ask(slice)
+}
+
+fn ask(slice: &[u8]) -> u8 {
+    early same(slice, "unit") => 3
+    early same(slice, "kind") => 4
+    time(slice)
+}
+
+fn time(slice: &[u8]) -> u8 {
+    early same(slice, "from") => 5
+    early same(slice, "to") => 6
+    rest(slice)
+}
+
+fn rest(slice: &[u8]) -> u8 {
+    early same(slice, "step") => 7
+    code(slice, "group", 8)
+}
+
+fn cell(slice: &[u8]) -> u8 {
+    early same(slice, "from") => 1
+    early same(slice, "to") => 2
+    bin(slice)
+}
+
+fn bin(slice: &[u8]) -> u8 {
+    early same(slice, "samples") => 3
+    early same(slice, "quality") => 4
+    item(slice)
+}
+
+fn item(slice: &[u8]) -> u8 {
+    early same(slice, "value") => 5
+    code(slice, "evidence", 6)
+}
+
+fn inner(raw: &[u8], token: scan.Token) -> &[u8] {
+    early token.escaped || token.kind != scan.Kind.string => &raw[..0]
+    early token.end < token.start + 2 => &raw[..0]
+    &raw[token.start + 1..token.end - 1]
+}
+
+fn keys(role: u8, slice: &[u8]) -> u8 {
+    early role == 1 => pair(slice, "query", "groups")
+    early role == 2 => query(slice)
+    pick(role == 4, pair(slice, "buckets", "label"), pick(role == 6, cell(slice), 0))
+}
+
+fn named(raw: &[u8], token: scan.Token) -> bool {
+    const slice = inner(raw, token)
+    same(slice, "gauge") || same(slice, "counter")
+}
+
+fn like(kind: scan.Kind, want: u8) -> bool {
+    early want == 2 => kind == scan.Kind.array
+    early want == 3 => kind == scan.Kind.string
+    both(kind, want)
+}
+
+fn both(kind: scan.Kind, want: u8) -> bool {
+    early want == 6 => kind == scan.Kind.string || kind == scan.Kind.null
+    pick(want == 5, kind == scan.Kind.number || kind == scan.Kind.null, kind == scan.Kind.number)
+}
+
+Form : Self {
+    fn tone(self: &Self) -> u8 {
+        early self.depth == 0 => 0
+        self.stack[(self.depth - 1).as<usize>()]
+    }
+    fn wait(self: &Self) -> u8 {
+        self.tone() & 7
+    }
+    fn list(self: &Self) -> bool {
+        (self.tone() & 8) != 0
+    }
+    fn role(self: &Self) -> u8 {
+        self.tone() >> 4
+    }
+    fn put(self: &var Self, wait: u8) {
+        const index = (self.depth - 1).as<usize>()
+        self.stack[index] = (self.stack[index] & 248) | wait
+    }
+    fn ready(self: &Self) -> bool {
+        const wait = self.wait()
+        wait == 2 || wait == 4 || wait == 6
+    }
+    fn seal(self: &Self) -> bool {
+        const wait = self.wait()
+        wait == 0 || wait == 3 || wait == 4
+    }
+    fn mask(self: &Self) -> u16 {
+        const bits: [u16; 8] = [0, 1, 2, 4, 8, 16, 32, 64]
+        bits[self.hold.as<usize>()]
+    }
+    fn part(self: &Self) -> u16 {
+        early self.hold == 0 || self.hold > 7 => 0
+        self.mask()
+    }
+    fn bit(self: &Self) -> u16 {
+        const role = self.role()
+        early role == 1 => pick(self.hold == 1 || self.hold == 2, self.part(), 0)
+        early role == 2 => self.part()
+        pick(role == 4, pick(self.hold == 1, 1, 0), pick(role == 6, self.part(), 0))
+    }
+    fn flag(self: &var Self) {
+        self.need = self.need | self.bit()
+    }
+    fn full(self: &Self) -> bool {
+        const role = self.role()
+        early role == 1 => self.need == 3
+        early role == 2 => self.need == 127
+        pick(role == 4, self.need == 1, pick(role == 6, self.need == 63, true))
+    }
+    fn want(self: &Self) -> u8 {
+        const role = self.role()
+        early role == 1 => pick(self.hold == 1, 1, pick(self.hold == 2, 2, 0))
+        early role == 2 => pick(self.hold == 0, 0, pick(self.hold <= 4, 3, pick(self.hold == 8, 6, pick(self.hold <= 7, 4, 0))))
+        self.kind(role)
+    }
+    fn kind(self: &Self, role: u8) -> u8 {
+        early role == 3 || role == 5 => 1
+        early role == 4 => pick(self.hold == 1, 2, pick(self.hold == 2, 6, 0))
+        self.unit(role)
+    }
+    fn unit(self: &Self, role: u8) -> u8 {
+        early role != 6 || self.hold == 0 => 0
+        pick(self.hold <= 3, 4, pick(self.hold == 4, 3, pick(self.hold == 5, 5, pick(self.hold == 6, 2, 0))))
+    }
+    fn fits(self: &Self, kind: scan.Kind) -> bool {
+        const want = self.want()
+        early want == 0 => true
+        early want == 1 => kind == scan.Kind.object
+        like(kind, want)
+    }
+    fn peer(self: &Self, list: bool) -> u8 {
+        early self.role() == 1 => pick(list, pick(self.hold == 2, 3, 9), pick(self.hold == 1, 2, 8))
+        self.down(list)
+    }
+    fn down(self: &Self, list: bool) -> u8 {
+        early self.role() == 3 => pick(list, 9, 4)
+        early self.role() == 4 => pick(list && self.hold == 1, 5, pick(list, 9, 8))
+        pick(self.role() == 5, pick(list, 9, 6), pick(self.role() == 6 && list && self.hold == 6, 7, pick(list, 9, 8)))
+    }
+    fn push(self: &var Self, list: bool, role: u8) -> bool {
+        early self.depth >= deep => false
+        const index = self.depth.as<usize>()
+        self.mark[index] = self.need
+        self.need = 0
+        self.stack[index] = pick(list, 4, 0) | pick(list, 8, 0) | (role << 4)
+        self.depth += 1
+        self.hold = 0
+        true
+    }
+    fn pop(self: &var Self) -> bool {
+        early self.depth == 0 || !self.full() => false
+        const index = (self.depth - 1).as<usize>()
+        self.depth -= 1
+        self.need = self.mark[index]
+        self.hold = 0
+        early self.depth == 0 => self.done()
+        self.put(3)
+        true
+    }
+    fn done(self: &var Self) -> bool {
+        self.hold = 255
+        true
+    }
+    fn rise(self: &var Self, list: bool) -> Option<bool> {
+        early self.depth == 0 => pick(list, Option.none, pick(self.push(false, 1), Option.some(false), Option.none))
+        const kind = pick(list, scan.Kind.array, scan.Kind.object)
+        early !self.ready() || !self.fits(kind) => Option.none
+        self.flag()
+        early !self.push(list, self.peer(list)) => Option.none
+        Option.some(false)
+    }
+    fn drop(self: &var Self, list: bool) -> Option<bool> {
+        early self.depth == 0 || self.list() != list || !self.seal() => Option.none
+        early !self.pop() => Option.none
+        Option.some(false)
+    }
+    fn comma(self: &var Self) -> Option<bool> {
+        early self.wait() != 3 => Option.none
+        self.put(pick(self.list(), 6, 5))
+        Option.some(false)
+    }
+    fn colon(self: &var Self) -> Option<bool> {
+        early self.wait() != 1 => Option.none
+        self.put(2)
+        Option.some(false)
+    }
+    fn note(self: &Self, raw: &[u8], token: scan.Token) -> bool {
+        early self.role() == 2 && self.hold == 4 => named(raw, token)
+        true
+    }
+    fn fill(self: &var Self, raw: &[u8], token: scan.Token, kind: scan.Kind) -> Option<bool> {
+        early !self.ready() || !self.fits(kind) => Option.none
+        early kind == scan.Kind.string && !self.note(raw, token) => Option.none
+        self.flag()
+        self.hold = 0
+        self.put(3)
+        Option.some(false)
+    }
+    fn text(self: &var Self, raw: &[u8], token: scan.Token) -> Option<bool> {
+        const wait = self.wait()
+        early wait != 0 && wait != 5 => self.fill(raw, token, scan.Kind.string)
+        self.hold = keys(self.role(), inner(raw, token))
+        self.put(1)
+        Option.some(false)
+    }
+    fn take(self: &var Self, raw: &[u8], token: scan.Token) -> Option<bool> {
+        early self.hold == 255 => pick(token.kind == scan.Kind.end, Option.some(true), Option.none)
+        switch token.kind {
+            scan.Kind.end => Option.none
+            scan.Kind.object => self.rise(false)
+            scan.Kind.array => self.rise(true)
+            scan.Kind.brace => self.drop(false)
+            scan.Kind.bracket => self.drop(true)
+            scan.Kind.comma => self.comma()
+            scan.Kind.colon => self.colon()
+            scan.Kind.string => self.text(raw, token)
+            scan.Kind.number | scan.Kind.null | scan.Kind.yes | scan.Kind.no => self.fill(raw, token, token.kind)
+        }
+    }
+    fn tick(self: &var Self, raw: &[u8], prior: bool) -> bool {
+        early !prior => false
+        let cursor = scan.Scanner { at: self.at }
+        switch cursor.next(raw) {
+            Option.none => false
+            Option.some(token) => {
+                self.at = cursor.at
+                self.keep(raw, token)
+            }
+        }
+    }
+    fn keep(self: &var Self, raw: &[u8], token: scan.Token) -> bool {
+        switch self.take(raw, token) {
+            Option.none => false
+            Option.some(halt) => halt || !halt
+        }
+    }
+    fn stop(self: &Self, ok: bool, raw: &[u8]) -> bool {
+        early !ok => true
+        self.hold == 255 && self.at >= raw.len()
+    }
+    fn run(self: &var Self, raw: &[u8]) -> bool {
+        let ok = true
+        for step in 0..raw.len() + 2 {
+            ok = self.tick(raw, ok)
+            early self.stop(ok, raw) => break
+        }
+        ok && self.hold == 255
+    }
+}
+
+pub fn valid(raw: &[u8]) -> bool {
+    early raw.len() > wide => false
+    let form = Form { at: 0, depth: 0, hold: 0, need: 0, stack: [0; 16], mark: [0; 16] }
+    form.run(raw)
+}

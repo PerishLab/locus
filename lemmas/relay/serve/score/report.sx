@@ -1,0 +1,93 @@
+import relay.serve.score.{bin, point, table, write}
+import relay.serve.select
+
+view Report {
+    plan: point.Plan
+    data: &table.Table
+}
+
+Report : Copy {}
+
+fn fill(plan: point.Plan, raw: &[u8], out: &var table.Table) -> Option<bool> {
+    let start: usize = 0
+    for at in 0..raw.len() {
+        early raw[at] != 10 => continue
+        early !plan.read(&raw[start..at], out)? => Option.none
+        start = at + 1
+    }
+    early start != raw.len() => Option.none
+    const slots = (plan.to - plan.from - 1) / plan.step + 1
+    Option.some(slots * out.count.as<u64>() <= 8192)
+}
+
+fn head(plan: point.Plan, line: &var write.Line) {
+    line.text("{\"query\":{\"producer\":")
+    line.quote(plan.part(0))
+    line.text(",\"name\":")
+    line.quote(plan.part(5))
+    line.text(",\"kind\":")
+    line.quote(plan.part(6))
+    line.text(",\"unit\":")
+    line.quote(plan.part(7))
+    line.text(",\"from\":")
+    line.count(plan.from)
+    line.text(",\"to\":")
+    line.count(plan.to)
+    line.text(",\"step\":")
+    line.count(plan.step)
+    line.text(",\"group\":")
+    line.name(plan.part(9))
+    line.text("},\"groups\":[")
+}
+
+Report : Self {
+    fn group(self: Report, label: usize, line: &var write.Line) {
+        line.text("{\"label\":")
+        line.name(self.data.text(label))
+        line.text(",\"buckets\":[")
+        const plan = self.plan
+        const counter = plan.part(6) == "counter"
+        let from = plan.from
+        loop {
+            early from >= plan.to || line.full => break
+            line.comma(from != plan.from)
+            const left = plan.to - from
+            const to = from + pick(left < plan.step, left, plan.step)
+            const span = bin.Span { from, to, label, counter }
+            span.emit(self.data, line)
+            from = to
+        }
+        line.text("]}")
+    }
+    fn render(self: Report, line: &var write.Line) {
+        head(self.plan, line)
+        const data = self.data
+        for index in 0..data.count {
+            line.comma(index != 0)
+            self.group(data.labels[index], line)
+        }
+        line.text("]}")
+    }
+}
+
+pub fn make(raw: &[u8], data: &[u8], output: &var [u8]) -> Option<usize> {
+    const window = select.measure(raw)?
+    const plan = point.Plan { raw, from: window.from, to: window.to, window: &window, step: select.number(window.part(raw, 8))? }
+    let rows = table.open()
+    rows.count = pick(plan.part(9).len() == 0, 1, 0).as<usize>()
+    early !fill(plan, data, &var rows)? => Option.none
+    let line = write.Line { data: output, size: 0, full: false }
+    (Report { plan, data: &rows }).render(&var line)
+    early line.full => Option.none
+    Option.some(line.size)
+}
+
+pub fn level(above: u64, raw: &[u8], data: &[u8]) -> Option<u64> {
+    const window = select.measure(raw)?
+    const plan = point.Plan { raw, from: window.from, to: window.to, window: &window, step: select.number(window.part(raw, 8))? }
+    early plan.part(9).len() != 0 => Option.none
+    let rows = table.open()
+    early !fill(plan, data, &var rows)? => Option.none
+    const span = bin.Span { from: window.from, to: window.to, label: 0, counter: plan.part(6) == "counter" }
+    Option.some(span.level(&rows, above))
+}

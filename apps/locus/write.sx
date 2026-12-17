@@ -1,0 +1,98 @@
+import process
+
+pub const zero: u8 = 0
+pub const invalid: i64 = 2
+pub const failed: i64 = 1
+pub const done: i64 = 0
+const capacity: usize = 65536
+
+pub struct Line {
+    bytes: List<u8>
+    end: usize
+}
+
+pub fn open() -> Line {
+    Line { bytes: List.filled(capacity, zero), end: 0 }
+}
+
+fn send(handle: i64, raw: &[u8]) -> bool {
+    let at: usize = 0
+    for step in 0..raw.len() {
+        early at == raw.len() => break
+        const size = switch process.write(handle, &raw[at..]) {
+            Result.err(error) => 0
+            Result.ok(size) => size
+        }
+        early size == 0 || size > raw.len() - at => false
+        at += size
+    }
+    at == raw.len()
+}
+
+fn pad(into: &var [u8]) -> usize {
+    into[0] = 48
+    1
+}
+
+fn digit(value: u64, into: &var [u8]) -> usize {
+    early value == 0 => pad(into)
+    let digits: [u8; 20] = [0; 20]
+    let count: usize = 0
+    let rest = value
+    for step in 0..20 {
+        early rest == 0 => break
+        digits[count] = (rest % 10).as<u8>() + 48
+        rest = rest / 10
+        count += 1
+    }
+    for index in 0..count {
+        into[index] = digits[count - 1 - index]
+    }
+    count
+}
+
+pub fn error(message: Text, code: i64) -> i64 {
+    const channel: i64 = 2
+    let line = open()
+    line.text("locus: ")
+    line.text(message)
+    line.text("\n")
+    send(channel, &line.bytes[..line.end])
+    code
+}
+
+pub fn refuse(status: u16) -> i64 {
+    const channel: i64 = 2
+    let line = open()
+    line.text("locus: api refused with ")
+    let digits: [u8; 20] = [0; 20]
+    const size = digit(status.as<u64>(), &var digits)
+    line.raw(&digits[..size])
+    line.text("\n")
+    send(channel, &line.bytes[..line.end])
+    invalid
+}
+
+pub fn finish(line: &var Line) -> i64 {
+    const channel: i64 = 1
+    send(channel, &line.bytes[..line.end])
+    done
+}
+
+pub fn out(raw: &[u8]) -> i64 {
+    const channel: i64 = 1
+    early send(channel, raw) => done
+    failed
+}
+
+Line : Self {
+    pub fn text(self: &var Self, value: Text) {
+        self.end = value.write(&var self.bytes, self.end)
+    }
+    pub fn raw(self: &var Self, value: &[u8]) {
+        for index in 0..value.len() {
+            self.bytes[self.end] = value[index]
+            self.end += 1
+        }
+    }
+}

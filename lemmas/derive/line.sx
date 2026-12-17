@@ -1,0 +1,36 @@
+pub struct Span {
+    pub start: usize
+    pub end: usize
+}
+
+Span : Copy {}
+
+pub view Cursor {
+    pub bytes: &[u8]
+    pub start: usize
+}
+
+Cursor : Copy {}
+
+Cursor : Self {
+    pub fn next(self: Cursor) -> usize {
+        for index in self.start..self.bytes.len() {
+            early self.bytes[index] == 10 => index + 1
+        }
+        self.bytes.len()
+    }
+    pub fn walk(self: Cursor) -> Option<Span> {
+        early self.start >= self.bytes.len() => Option.none
+        const end = self.next()
+        early end <= self.start => Option.none
+        Option.some(Span { start: self.start, end })
+    }
+}
+
+Span : Self {
+    pub fn cut(self: Span, bytes: &[u8]) -> &[u8] {
+        const last = pick(self.end > self.start && bytes[self.end - 1] == 10, self.end - 1, self.end)
+        const stop = pick(last > self.start && bytes[last - 1] == 13, last - 1, last)
+        &bytes[self.start..stop]
+    }
+}

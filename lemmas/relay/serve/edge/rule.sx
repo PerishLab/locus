@@ -1,0 +1,271 @@
+import enigma.hash
+import fs
+import relay.send.{bind, mark}
+import relay.serve.edge.access
+import relay.store.{join, load}
+import wenzi.hex
+import wenzi.toml.tree
+
+const zero: u8 = 0
+const width: usize = 32
+const limit: usize = 64
+
+struct Draft {
+    days: u64
+    count: usize
+    entries: List<u8>
+    start: usize
+    stop: usize
+    site: [usize; 2]
+}
+
+pub struct Rule {
+    pub days: u64
+    pub count: usize
+    entries: List<u8>
+    pub edge: Edge
+}
+
+pub struct Edge {
+    pub address: List<u8>
+    pub origin: List<u8>
+    pub keys: List<u8>
+    pub client: Client
+}
+
+pub struct Client {
+    pub name: List<u8>
+    pub site: List<u8>
+}
+
+fn client(data: &[u8]) -> Option<Client> {
+    early data.len() == 0 => Option.some(Client { name: bind.copy(data), site: bind.copy(data) })
+    let nodes: [tree.Node; 16] = [tree.blank(); 16]
+    let raw: [u8; 2048] = [zero; 2048]
+    const document = tree.parse(data, &var nodes, &var raw)
+    early !document.valid() || count(&document)? != 2 => Option.none
+    const site = text(&document, "origin")?
+    const name = text(&document, "client")?
+    early !access.valid(site) || site.len() > 512 => Option.none
+    early name.len() == 0 || name.len() > 256 || name == "locus" => Option.none
+    for at in 8..site.len() {
+        early site[at] == 47 => Option.none
+    }
+    Option.some(Client { name: bind.copy(name), site: bind.copy(site) })
+}
+
+fn find(document: &tree.Document, name: Text) -> Option<usize> {
+    let data: [u8; 32] = [zero; 32]
+    const end = name.write(&var data, 0)
+    document.find(1, &data[..end])
+}
+
+fn text(document: &tree.Document, name: Text) -> Option<&[u8]> {
+    const value = document.text(find(document, name)?)
+    early value.len() == 0 => Option.none
+    Option.some(value)
+}
+
+fn line(data: &[u8], start: usize) -> usize {
+    for index in start..data.len() {
+        early data[index] == 10 => index
+    }
+    data.len()
+}
+
+fn trim(data: &[u8]) -> &[u8] {
+    let start: usize = 0
+    let end = data.len()
+    for at in 0..data.len() {
+        early data[at] > 32 => break
+        start += 1
+    }
+    for at in start..data.len() {
+        early data[end - 1] > 32 => break
+        end -= 1
+    }
+    &data[start..end]
+}
+
+fn next(data: &[u8], start: usize) -> usize {
+    let at = start
+    loop {
+        early at >= data.len() => break data.len()
+        const stop = line(data, at)
+        const value = trim(&data[at..stop])
+        early value.len() > 0 && value[0] == 91 => break at
+        at = stop + 1
+    }
+}
+
+fn count(document: &tree.Document) -> Option<usize> {
+    let child = document.node(1)?.child
+    let total: usize = 0
+    loop {
+        early child == 0 => break
+        child = document.node(child)?.next
+        total += 1
+    }
+    Option.some(total)
+}
+
+Draft : Self {
+    fn add(self: &var Self, document: &tree.Document) -> Option<bool> {
+        early self.count >= limit || count(document)? != 2 => Option.none
+        const name = text(document, "name")?
+        early !mark.valid(name) => Option.none
+        const code = hash.digest(name)
+        let digest: [u8; 32] = [zero; 32]
+        early hex.decode(text(document, "digest")?, &var digest)? != width => Option.none
+        for index in 0..self.count {
+            const at = index * 64
+            early &self.entries[at..at + width] == &code[..width] => Option.none
+            early &self.entries[at + width..at + 64] == &digest[..width] => Option.none
+        }
+        const start = self.count * 64
+        for index in 0..width {
+            self.entries[start + index] = code[index]
+            self.entries[start + width + index] = digest[index]
+        }
+        self.count += 1
+        Option.some(true)
+    }
+    fn keep(self: &var Self, document: &tree.Document) -> Option<bool> {
+        const days = document.number(find(document, "days")?)?
+        early days <= 0 || self.days != 0 || count(document)? != 1 => Option.none
+        self.days = days.as<u64>()
+        Option.some(true)
+    }
+    fn bind(self: &Self, source: &[u8], folder: &[u8]) -> Option<Edge> {
+        let nodes: [tree.Node; 64] = [tree.blank(); 64]
+        let raw: [u8; 2048] = [zero; 2048]
+        const document = tree.parse(&source[self.start..self.stop], &var nodes, &var raw)
+        early !document.valid() => Option.none
+        const address = text(&document, "listen")?
+        const origin = text(&document, "issuer")?
+        early !access.valid(origin) => Option.none
+        const path = join.path(folder, text(&document, "keys")?)?
+        let data = List.filled(65537, zero)
+        const size = load.read(&path, &var data)?
+        early size == 0 || size >= data.len() => Option.none
+        const user = client(&source[self.site[0]..self.site[1]])?
+        Option.some(Edge { client: user, address: bind.copy(address), origin: bind.copy(origin), keys: bind.copy(&data[..size]) })
+    }
+    fn mark(self: &var Self, start: usize, stop: usize) -> Option<bool> {
+        early self.start != 0 => Option.none
+        self.start = start
+        self.stop = stop
+        Option.some(true)
+    }
+    fn link(self: &var Self, start: usize, stop: usize) -> Option<bool> {
+        early self.site[0] != 0 || stop <= start => Option.none
+        self.site[0] = start
+        self.site[1] = stop
+        Option.some(true)
+    }
+    fn section(self: &var Self, name: &[u8], data: &[u8], start: usize) -> Option<bool> {
+        let nodes: [tree.Node; 64] = [tree.blank(); 64]
+        let raw: [u8; 2048] = [zero; 2048]
+        const document = tree.parse(data, &var nodes, &var raw)
+        early !document.valid() => Option.none
+        early name == "[[reader]]" => self.add(&document)
+        early name == "[retention]" => self.keep(&document)
+        early name == "[ensign]" => self.mark(start, start + data.len())
+        early name == "[ensign.browser]" => self.link(start, start + data.len())
+        early name == "[producers]" => Option.some(true)
+        Option.none
+    }
+}
+
+Rule : Self {
+    pub fn admit(self: &Self, value: &[u8]) -> bool {
+        early self.count == 0 => true
+        early value.len() <= 7 || &value[..7] != "Bearer " => false
+        const digest = hash.digest(&value[7..])
+        let found = false
+        for index in 0..self.count {
+            let delta: u8 = 0
+            const start = index * 64 + width
+            for at in 0..width {
+                delta = delta | (digest[at] ^ self.entries[start + at])
+            }
+            found = found || delta == 0
+        }
+        found
+    }
+}
+
+fn parse(data: &[u8], folder: &[u8]) -> Option<Rule> {
+    let draft = Draft { days: 0, count: 0, entries: List.filled(limit * 64, zero), start: 0, stop: 0, site: [0; 2] }
+    const first = next(data, 0)
+    early trim(&data[..first]).len() != 0 => Option.none
+    let at = first
+    loop {
+        early at >= data.len() => break
+        const end = line(data, at)
+        early end == data.len() => Option.none
+        const stop = next(data, end + 1)
+        early !draft.section(trim(&data[at..end]), &data[end + 1..stop], end + 1)? => Option.none
+        at = stop
+    }
+    const edge = draft.bind(data, folder)
+    finish(draft, edge)
+}
+
+fn finish(draft: Draft, edge: Option<Edge>) -> Option<Rule> {
+    const value = switch edge {
+        Option.none => {
+            early draft.start != 0 || draft.site[0] != 0 => Option.none
+            empty()
+        }
+        Option.some(found) => found
+    }
+    Option.some(Rule { days: draft.days, count: draft.count, entries: draft.entries, edge: value })
+}
+
+fn empty() -> Edge {
+    const user = Client { name: List.filled(0, zero), site: List.filled(0, zero) }
+    Edge { client: user, address: List.filled(0, zero), origin: List.filled(0, zero), keys: List.filled(0, zero) }
+}
+
+fn present(folder: &[u8]) -> Option<bool> {
+    switch fs.cursor(folder) {
+        Result.err(error) => Option.none
+        Result.ok(cursor) => {
+            let live = cursor
+            const found = search(&var live)
+            fs.stop(live)
+            found
+        }
+    }
+}
+
+fn entry(scan: &var fs.Cursor, name: &var [u8]) -> Option<fs.Entry> {
+    switch fs.next(scan, name) {
+        Result.err(error) => Option.none
+        Result.ok(found) => Option.some(found)
+    }
+}
+
+fn search(scan: &var fs.Cursor) -> Option<bool> {
+    let name: [u8; 4096] = [zero; 4096]
+    loop {
+        switch entry(scan, &var name)? {
+            fs.Entry.name(size) => {
+                early &name[..size] == "locus-api.toml" => break Option.some(true)
+            }
+            fs.Entry.end => break Option.some(false)
+            fs.Entry.alien => continue
+        }
+    }
+}
+
+pub fn read(folder: &[u8]) -> Option<Rule> {
+    early !present(folder)? => parse(&folder[..0], folder)
+    const path = join.leaf(folder, "locus-api.toml")?
+    const size = load.size(&path)?
+    early size > 65536 => Option.none
+    let raw = List.filled(size.as<usize>(), zero)
+    early load.read(&path, &var raw)? != raw.len() => Option.none
+    parse(&raw, folder)
+}

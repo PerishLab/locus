@@ -1,0 +1,111 @@
+import env
+import process
+import write
+
+pub const limit: usize = 4095
+
+pub enum Verb: u8 {
+    help = 0
+    version = 1
+    deliver = 2
+    query = 3
+    span = 4
+    tree = 5
+    inspect = 6
+    study = 7
+    score = 8
+    hook = 9
+    grade = 10
+}
+
+Verb : Copy {}
+
+pub fn word(index: usize, into: &var [u8]) -> Option<usize> {
+    switch process.argument(index, into) {
+        Result.err(error) => Option.none
+        Result.ok(found) => found
+    }
+}
+
+pub fn argument(index: usize) -> Option<List<u8>> {
+    let raw = List.filled(limit, write.zero)
+    switch process.argument(index, &var raw) {
+        Result.err(error) => Option.none
+        Result.ok(found) => switch found {
+            Option.none => Option.none
+            Option.some(size) => Option.some(copy(&raw[..size]))
+        }
+    }
+}
+
+pub fn copy(raw: &[u8]) -> List<u8> {
+    let out = List.filled(raw.len(), write.zero)
+    (&var out).copy(raw)
+    out
+}
+
+pub fn code(raw: &[u8]) -> Option<Verb> {
+    early raw == "--help" || raw == "help" => Option.some(Verb.help)
+    early raw == "--version" || raw == "version" => Option.some(Verb.version)
+    early raw == "deliver" => Option.some(Verb.deliver)
+    early raw == "query" => Option.some(Verb.query)
+    early raw == "span" => Option.some(Verb.span)
+    early raw == "tree" => Option.some(Verb.tree)
+    early raw == "inspect" => Option.some(Verb.inspect)
+    early raw == "analyze" => Option.some(Verb.study)
+    early raw == "metric" => Option.some(Verb.score)
+    early raw == "adapt" => Option.some(Verb.hook)
+    early raw == "quality" => Option.some(Verb.grade)
+    Option.none
+}
+
+pub fn count() -> usize {
+    process.count()
+}
+
+pub fn look(name: Text, into: &var [u8]) -> Option<usize> {
+    let raw: [u8; 16] = [0; 16]
+    const width = name.write(&var raw, 0)
+    switch env.find(&raw[..width], into) {
+        Result.err(error) => Option.none
+        Result.ok(found) => found
+    }
+}
+
+pub fn help() -> bool {
+    const n = count()
+    let hit = false
+    for index in 1..n {
+        switch argument(index) {
+            Option.none => break
+            Option.some(word) => {
+                hit = hit || &word == "--help" || &word == "help"
+            }
+        }
+    }
+    hit
+}
+
+fn take(flag: &[u8], name: &[u8], index: usize, prior: Option<List<u8>>) -> Option<List<u8>> {
+    early flag != name => prior
+    argument(index)
+}
+
+pub fn option(name: &[u8]) -> Option<List<u8>> {
+    let index: usize = 2
+    const n = count()
+    let found = Option.none
+    for step in 0..n {
+        early index + 1 >= n => break
+        const word = argument(index)
+        index += 1
+        switch word {
+            Option.none => break
+            Option.some(flag) => {
+                found = take(&flag, name, index, found)
+                index += pick(&flag == name, 1, 0).as<usize>()
+            }
+        }
+    }
+    found
+}

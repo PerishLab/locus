@@ -1,0 +1,34 @@
+import locus.model.{role, sample, scope, seed}
+import wenzi.json.tree
+
+fn test(keys: &var seed.Seed, names: &[u8]) -> bool {
+    let frame = scope.open()
+    const name = &names[..10]
+    const ready = switch frame.ensure(name, &names[..0], keys) {
+        Option.none => false
+        Option.some(origin) => origin == role.Origin.generated
+    }
+    early !ready => false
+    switch frame.fork(keys) {
+        Option.none => false
+        Option.some(child) => {
+            const parent = child.read(&names[21..])
+            early parent.len() != 32 || child.read(name).len() != 0 => false
+            tree.compare(parent, frame.read(name)) == 0 && child.read(&names[10..21]).len() == 32
+        }
+    }
+}
+
+pub fn verify() -> bool {
+    let raw: [u8; 512] = [0; 512]
+    early sample.argument(1, &var raw) == 0 => false
+    early sample.parent(&var raw) > 512 => false
+    const end = "locus.spanlocus.tracelocus.parent".write(&var raw, 0)
+    switch sample.instance() {
+        Option.none => false
+        Option.some(instance) => {
+            let keys = seed.Seed { instance, sequence: 0 }
+            test(&var keys, &raw[..end])
+        }
+    }
+}

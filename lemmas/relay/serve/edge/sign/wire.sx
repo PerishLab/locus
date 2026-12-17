@@ -1,0 +1,96 @@
+import enigma.hash
+import relay.serve.edge.grant
+import relay.serve.edge.sign.book
+import relay.serve.score.write
+import wenzi.base
+
+pub view Site {
+    pub client: &[u8]
+    pub origin: &[u8]
+    pub host: &[u8]
+}
+
+Site : Copy {}
+
+fn raw(text: &[u8], line: &var write.Line) {
+    for at in 0..text.len() {
+        line.byte(text[at])
+    }
+}
+
+fn escape(line: &var write.Line, text: &[u8]) {
+    let data: [u8; 4096] = [0; 4096]
+    switch grant.escape(text, &var data) {
+        Option.none => {
+            line.full = true
+        }
+        Option.some(size) => raw(&data[..size], line)
+    }
+}
+
+fn start(line: &var write.Line) {
+    line.text("HTTP/1.1 303 See Other\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n")
+    line.text("Referrer-Policy: no-referrer\r\nLocation: ")
+}
+
+fn bake(name: Text, line: &var write.Line, value: &[u8], age: u64) {
+    line.text("\r\nSet-Cookie: __Host-locus-")
+    line.text(name)
+    line.byte(61)
+    raw(value, line)
+    line.text("; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=")
+    line.count(age)
+}
+
+pub fn finish(key: &[u8], line: &var write.Line, age: u64) {
+    start(line)
+    line.byte(47)
+    bake("session", line, key, age)
+    bake("flow", line, &key[..0], 0)
+    line.text("\r\n\r\n")
+}
+
+Site : Self {
+    fn client(self: Site, line: &var write.Line) {
+        line.text("&client_id=")
+        escape(line, self.client)
+        line.text("&redirect_uri=")
+        escape(line, self.origin)
+        line.text("%2Fauth%2Fcallback")
+    }
+    pub fn form(self: Site, line: &var write.Line, code: &[u8], proof: &[u8]) {
+        line.text("grant_type=authorization_code&code=")
+        escape(line, code)
+        self.client(line)
+        line.text("&code_verifier=")
+        raw(proof, line)
+    }
+    fn location(self: Site, line: &var write.Line, data: &[u8], proof: &[u8]) {
+        start(line)
+        raw(self.host, line)
+        line.text("/authorize?response_type=code&resource=locus&scope=openid")
+        self.client(line)
+        line.text("&state=")
+        raw(&data[..43], line)
+        line.text("&nonce=")
+        raw(&data[43..86], line)
+        line.text("&code_challenge_method=S256&code_challenge=")
+        raw(proof, line)
+        bake("flow", line, &data[..43], 300)
+        line.text("\r\n\r\n")
+    }
+    pub fn begin(self: Site, line: &var write.Line, wait: &var book.Book, now: u64) -> Option<bool> {
+        let data: [u8; 129] = [0; 129]
+        for index in 0..3 {
+            const at = index * 43
+            early !book.draw(&var data[at..at + 43])? => Option.none
+        }
+        const sum = hash.digest(&data[86..])
+        let proof: [u8; 43] = [0; 43]
+        early base.Format.web.encode(&sum, &var proof)? != 43 => Option.none
+        const span = book.Span { now, end: now + 300 }
+        early !wait.put(&data[..43], &data[43..], span)? => Option.none
+        self.location(line, &data, &proof)
+        Option.some(!line.full)
+    }
+}

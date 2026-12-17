@@ -1,0 +1,88 @@
+import keel.space.model.{key, query}
+import locus.model.{atom, sample, seed}
+import locus.spool
+import relay.keep.{drain, keep}
+import relay.serve.alert
+import relay.store.{form, hold, join}
+
+pub view Watch {
+    pub space: &var hold.Space
+    pub folder: &[u8]
+    pub days: u64
+    pub state: alert.State
+}
+
+fn event(time: u64, data: &var [u8]) -> Option<usize> {
+    let keys = seed.Seed { instance: sample.instance()?, sequence: 0 }
+    let line: [u8; 64] = [0; 64]
+    const end = "{}[]locus-api".write(&var line, 0)
+    const stop = "{\"cycle\":true}".write(&var line, end)
+    const detail = atom.Detail { source: &line[..0], collections: &line[..0] }
+    const item = atom.Atom { at: time, producer: &line[4..end], roles: &line[..2], choices: &line[2..4], payload: &line[end..stop], detail }
+    Option.some(item.encode(&var keys, data))
+}
+
+fn note(folder: &[u8], time: u64) -> Option<bool> {
+    const path = join.leaf(folder, "state/locus-api")?
+    let data: [u8; 512] = [0; 512]
+    const size = event(time, &var data)?
+    early size == 0 => Option.none
+    switch spool.open(&path, 16, true) {
+        Result.err(error) => Option.none
+        Result.ok(opened) => {
+            let writer = opened
+            const sent = writer.push(&data[..size])
+            Option.some(writer.close() && sent)
+        }
+    }
+}
+
+Watch : Self {
+    fn visit(self: &var Self, page: &query.Page, index: usize) -> Option<bool> {
+        const row = self.space.row(page, form.book, index)?
+        const owner = row.at(0)?
+        const folder = row.at(1)?
+        const sink = join.leaf(self.folder, "rejected")?
+        const source = drain.Source { owner: owner.slice(), folder: folder.slice(), sink: &sink }
+        const tally = drain.ingest(source, self.space)
+        self.state.lost += tally.rejected.as<u64>()
+        Option.some(tally.status == 0)
+    }
+    fn inspect(self: &var Self, page: &query.Page, index: usize) {
+        const valid = switch self.visit(page, index) {
+            Option.none => false
+            Option.some(done) => done
+        }
+        early valid
+        self.state.errors += 1
+    }
+    fn sweep(self: &var Self) -> Option<bool> {
+        const tag = key.Tag { table: form.book, code: 1 }
+        let scan = self.space.scan(tag)?
+        loop {
+            const page = self.space.run(&scan)
+            early page.status != 0 => break Option.none
+            for index in 0..page.count {
+                self.inspect(&page, index)
+            }
+            early !page.more => break Option.some(true)
+            early page.count == 0 => break Option.none
+            scan = scan.after(page.slice())
+        }
+    }
+    pub fn tick(self: &var Self, time: u64) {
+        const ready = switch self.sweep() {
+            Option.none => false
+            Option.some(done) => done
+        }
+        const status = keep.days(self.days).apply(self.space, time)
+        self.state.time = time
+        self.state.errors += count(!ready || status != 0)
+        note(self.folder, time)
+    }
+}
+
+fn count(failed: bool) -> u64 {
+    early failed => 1
+    0
+}

@@ -1,0 +1,56 @@
+import atom
+import emit
+import line
+import query
+import wenzi.json.tree
+
+pub struct Report {
+    pub records: u64
+    pub matched: u64
+    pub trees: u64
+}
+
+Report : Copy {}
+
+fn seed(bytes: &[u8], span: line.Span, select: query.Select) -> bool {
+    const body = span.cut(bytes)
+    early body.len() == 0 => false
+    let nodes: [tree.Node; 64] = [tree.blank(); 64]
+    let scratch: [u8; 1024] = [0; 1024]
+    const document = tree.parse(body, &var nodes, &var scratch)
+    early !document.valid() => false
+    switch atom.role(&document, select.role) {
+        Option.none => false
+        Option.some(value) => value == select.key
+    }
+}
+
+pub fn run(bytes: &[u8], select: query.Select, out: &var [u8]) -> Option<usize> {
+    let report = Report { records: 0, matched: 0, trees: 0 }
+    let at: usize = 0
+    for step in 0..bytes.len() {
+        switch (line.Cursor { bytes, start: at }).walk() {
+            Option.none => break
+            Option.some(span) => {
+                at = span.end
+                early span.cut(bytes).len() == 0 => continue
+                report.records += 1
+                early !seed(bytes, span, select) => continue
+                report.matched += 1
+                report.trees += 1
+            }
+        }
+    }
+    let sink = emit.open(1024)
+    sink.text("{\"schema\":\"locus.tree/v1\",\"kind\":\"summary\",\"records\":")
+    sink.count(report.records)
+    sink.text(",\"matched\":")
+    sink.count(report.matched)
+    sink.text(",\"trees\":")
+    sink.count(report.trees)
+    sink.text("}\n")
+    const slice = sink.slice()
+    early slice.len() > out.len() => Option.none
+    (&var out[..slice.len()]).copy(slice)
+    Option.some(slice.len())
+}

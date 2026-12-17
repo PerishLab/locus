@@ -1,0 +1,69 @@
+import clock
+import locus.{engine, spool}
+import locus.model.{atom, event, policy, sample}
+
+fn now() -> u64 {
+    switch clock.steady() {
+        Result.ok(value) => value
+        Result.err(error) => 0
+    }
+}
+
+fn batch(sink: &var engine.Engine, item: atom.Atom) -> i64 {
+    const start = now()
+    for i in 0..65536 {
+        early sink.record(item) != event.Status.queued => 17
+    }
+    const end = now()
+    early end <= start || sink.event.queued != 65537 => 18
+    0
+}
+
+fn send(sink: &var engine.Engine, folder: &[u8]) -> i64 {
+    switch spool.open(folder, 2, false) {
+        Result.err(error) => error.raw().as<i64>()
+        Result.ok(writer) => {
+            let out = writer
+            const done = sink.settle(&var out) && sink.settle(&var out)
+            early !out.close() || !done || sink.event.delivered != 1 => 8
+            0
+        }
+    }
+}
+
+fn run(sink: &var engine.Engine, folder: &[u8], at: u64) -> i64 {
+    let bytes: [u8; 32] = [0; 32]
+    const end = "{}[]trueprobe".write(&var bytes, 0)
+    const detail = atom.Detail { source: &bytes[..0], collections: &bytes[..0] }
+    const item = atom.Atom { at, producer: &bytes[8..end], roles: &bytes[..2], choices: &bytes[2..4], payload: &bytes[4..8], detail }
+    early sink.record(item) != event.Status.queued => 16
+    early folder == "--heap" => batch(sink, item)
+    send(sink, folder)
+}
+
+pub fn measure(folder: &[u8]) -> i64 {
+    const rule = policy.Policy { enabled: true, local: false, size: 2, limit: 16777216 }
+    switch engine.open(rule, 1) {
+        Option.none => 15
+        Option.some(target) => {
+            let sink = target
+            run(&var sink, folder, 1)
+        }
+    }
+}
+
+pub fn seed(folder: &[u8]) -> i64 {
+    const rule = policy.Policy { enabled: true, local: false, size: 2, limit: 1048576 }
+    const at = switch sample.now() {
+        Option.none => 0
+        Option.some(value) => value
+    }
+    early at == 0 => 27
+    switch engine.start(rule) {
+        Option.none => 28
+        Option.some(target) => {
+            let sink = target
+            run(&var sink, folder, at)
+        }
+    }
+}

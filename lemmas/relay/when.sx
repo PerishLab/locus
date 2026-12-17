@@ -1,0 +1,23 @@
+pub const nanos: u64 = 86400000000000
+
+pub fn day(at: u64) -> u64 {
+    at / nanos
+}
+
+pub fn start(day: u64) -> u64 {
+    day * nanos
+}
+
+pub fn covers(from: u64, to: u64, at: u64) -> bool {
+    early from != 0 && at < from => false
+    early to != 0 && at >= to => false
+    true
+}
+
+pub fn bound(from: u64, to: u64, day: u64) -> bool {
+    const first = start(day)
+    const last = start(day + 1)
+    early from != 0 && last <= from => false
+    early to != 0 && first >= to => false
+    true
+}

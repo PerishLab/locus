@@ -1,0 +1,23 @@
+import write
+
+pub fn run() -> i64 {
+    let line = write.open()
+    line.text("Usage: locus --help | --version\n")
+    line.text("       locus deliver --buffer DIR\n")
+    line.text("       locus query ROLE [KEY] [--api URL] [--from INSTANT] [--to INSTANT] [--select ROLE=KEY] [--producer NAME] [--token TOKEN | --token-file PATH]\n")
+    line.text("       locus span [--api URL] [--from INSTANT] [--to INSTANT] [--select ROLE=KEY] [--producer NAME]\n")
+    line.text("       locus tree --seed CONDITION [--show CONDITION] [--api URL]\n")
+    line.text("       locus inspect [ROOT] [--api URL]\n")
+    line.text("       locus analyze [ROOT] [--api URL] [--max-bytes N] [--max-records N]\n")
+    line.text("       locus metric --producer NAME --name NAME --unit UNIT --kind KIND --from INSTANT --to INSTANT --step N\n")
+    line.text("       metric prints JSON buckets from the API report\n")
+    line.text("       locus adapt codex --buffer DIR [--endpoint URL] [--key-file PATH]\n")
+    line.text("       locus quality codex --from INSTANT --to INSTANT [--api URL]\n")
+    write.finish(&var line)
+}
+
+pub fn version() -> i64 {
+    let line = write.open()
+    line.text("locus 0.32.0\n")
+    write.finish(&var line)
+}

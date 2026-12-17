@@ -1,0 +1,248 @@
+import emit
+
+pub view Query {
+    pub producer: &[u8]
+    pub name: &[u8]
+    pub unit: &[u8]
+    pub kind: &[u8]
+}
+
+Query : Copy {}
+
+pub view Span {
+    pub from: u64
+    pub to: u64
+    pub step: u64
+    pub group: &[u8]
+}
+
+Span : Copy {}
+
+view Stamp {
+    raw: &[u8]
+}
+
+view Scan {
+    raw: &[u8]
+    at: usize
+}
+
+Scan : Self {
+    fn take(self: &var Self, width: usize) -> Option<u64> {
+        early self.at + width > self.raw.len() => Option.none
+        const value = (Stamp { raw: &self.raw[self.at..self.at + width] }).whole()?
+        self.at += width
+        Option.some(value)
+    }
+    fn eat(self: &var Self, want: u8) -> bool {
+        early self.at >= self.raw.len() => false
+        early self.raw[self.at] != want => false
+        self.at += 1
+        true
+    }
+    fn mark(self: &var Self) -> bool {
+        early self.at >= self.raw.len() => false
+        const byte = self.raw[self.at]
+        const ok = byte == 84 || byte == 116 || byte == 32
+        self.at += pick(ok, 1, 0).as<usize>()
+        ok
+    }
+}
+
+view Byte {
+    value: u8
+}
+
+Byte : Self {
+    fn mark(self: Byte) -> u8 {
+        pick(self.value < 10, 48 + self.value, 55 + self.value).as<u8>()
+    }
+    fn span(self: Byte, low: u8, high: u8) -> bool {
+        self.value >= low && self.value <= high
+    }
+    fn sign(self: Byte) -> bool {
+        early self.value == 45 => true
+        early self.value == 46 => true
+        self.value == 95 || self.value == 126
+    }
+    fn keep(self: Byte) -> bool {
+        early self.span(48, 57) => true
+        early self.span(65, 90) => true
+        self.span(97, 122) || self.sign()
+    }
+    fn write(self: Byte, sink: &var emit.Line) {
+        let one: [u8; 1] = [self.value]
+        early self.keep() => sink.raw(&one)
+        let text: [u8; 3] = [37, (Byte { value: self.value / 16 }).mark(), (Byte { value: self.value % 16 }).mark()]
+        sink.raw(&text)
+    }
+}
+
+fn leap(year: u64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn length(year: u64, month: u64) -> u64 {
+    early month == 2 => pick(leap(year), 29, 28)
+    const half = month == 4 || month == 6
+    const rest = month == 9 || month == 11
+    pick(half || rest, 30, 31)
+}
+
+fn days(year: u64, month: u64, day: u64) -> i64 {
+    const shifted = pick(month <= 2, year - 1, year).as<i64>()
+    const era = shifted / 400
+    const within = shifted - era * 400
+    const position = (153 * ((month.as<i64>() + 9) % 12) + 2) / 5 + day.as<i64>() - 1
+    const cycle = within * 365 + within / 4 - within / 100 + position
+    era * 146097 + cycle - 719468
+}
+
+Stamp : Self {
+    fn piece(self: Stamp, start: usize, width: usize) -> Option<u64> {
+        early start + width > self.raw.len() => Option.none
+        (Stamp { raw: &self.raw[start..start + width] }).whole()
+    }
+    fn digits(self: Stamp) -> bool {
+        early self.raw.len() == 0 => false
+        let ok = true
+        for index in 0..self.raw.len() {
+            const byte = self.raw[index]
+            ok = ok && byte >= 48 && byte <= 57
+        }
+        ok
+    }
+    fn whole(self: Stamp) -> Option<u64> {
+        early !self.digits() => Option.none
+        let value: u64 = 0
+        for index in 0..self.raw.len() {
+            value = value * 10 + self.raw[index].into<u64>() - 48
+        }
+        Option.some(value)
+    }
+    fn skip(self: Stamp) -> usize {
+        early self.raw.len() == 0 || self.raw[0] != 46 => 0
+        let last: usize = 0
+        for index in 1..self.raw.len() {
+            const byte = self.raw[index]
+            early byte < 48 || byte > 57 => break
+            last = index
+        }
+        last
+    }
+    fn small(self: Stamp) -> Option<u64> {
+        const last = self.skip()
+        early last == 0 => Option.some(0)
+        early last > 9 => Option.none
+        const value = (Stamp { raw: &self.raw[1..last + 1] }).whole()?
+        let tiny = value
+        for step in last..9 {
+            tiny = tiny * 10
+        }
+        Option.some(tiny)
+    }
+    fn rest(self: Stamp) -> usize {
+        const last = self.skip()
+        pick(last == 0, 0, last + 1).as<usize>()
+    }
+    fn zone(self: Stamp) -> Option<i64> {
+        early self.raw.len() == 1 && (self.raw[0] == 90 || self.raw[0] == 122) => Option.some(0)
+        const wide = self.raw.len() == 6 && self.raw[3] == 58
+        early !wide => Option.none
+        early self.raw[0] != 43 && self.raw[0] != 45 => Option.none
+        const hours = (Stamp { raw: &self.raw[1..3] }).whole()?
+        const minutes = (Stamp { raw: &self.raw[4..6] }).whole()?
+        early hours > 23 || minutes > 59 => Option.none
+        const sign = pick(self.raw[0] == 45, -1, 1).as<i64>()
+        Option.some(sign * (hours.as<i64>() * 3600 + minutes.as<i64>() * 60))
+    }
+    fn date(self: Stamp) -> Option<u64> {
+        let scan = Scan { raw: self.raw, at: 0 }
+        const year = scan.take(4)?
+        early !scan.eat(45) => Option.none
+        const month = scan.take(2)?
+        early !scan.eat(45) => Option.none
+        const day = scan.take(2)?
+        early !scan.mark() => Option.none
+        const hour = scan.take(2)?
+        early !scan.eat(58) => Option.none
+        const minute = scan.take(2)?
+        early !scan.eat(58) => Option.none
+        const second = scan.take(2)?
+        early month < 1 || month > 12 => Option.none
+        early day < 1 || day > length(year, month) => Option.none
+        const clock = hour > 23 || minute > 59 || second > 59
+        early clock => Option.none
+        const offset = scan.at
+        const part = Stamp { raw: &self.raw[offset..] }
+        const tiny = part.small()?
+        const more = part.rest()
+        const shift = (Stamp { raw: &self.raw[offset + more..] }).zone()?
+        const total = days(year, month, day) * 86400 + hour.as<i64>() * 3600 + minute.as<i64>() * 60 + second.as<i64>() - shift
+        early total < 0 => Option.none
+        Option.some(total.as<u64>() * 1000000000 + tiny)
+    }
+}
+
+view Fill {
+    sink: &var emit.Line
+}
+
+Fill : Self {
+    fn put(self: Fill, key: Text, value: &[u8]) {
+        self.sink.text(key)
+        for index in 0..value.len() {
+            (Byte { value: value[index] }).write(self.sink)
+        }
+    }
+    fn text(self: Fill, value: Text) {
+        self.sink.text(value)
+    }
+    fn count(self: Fill, value: u64) {
+        self.sink.count(value)
+    }
+    fn more(self: Fill, group: &[u8]) {
+        early group.len() > 0 => self.put("&group=", group)
+    }
+    fn done(self: Fill, into: &var [u8]) -> Option<usize> {
+        const slice = self.sink.slice()
+        early slice.len() > into.len() => Option.none
+        (&var into[..slice.len()]).copy(slice)
+        Option.some(slice.len())
+    }
+}
+
+Query : Self {
+    pub fn path(self: Query, span: Span, into: &var [u8]) -> Option<usize> {
+        let sink = emit.open(2048)
+        const fill = Fill { sink: &var sink }
+        fill.put("/api/v1/metrics?producer=", self.producer)
+        fill.put("&name=", self.name)
+        fill.put("&kind=", self.kind)
+        fill.put("&unit=", self.unit)
+        fill.text("&from=")
+        fill.count(span.from)
+        fill.text("&to=")
+        fill.count(span.to)
+        fill.text("&step=")
+        fill.count(span.step)
+        fill.more(span.group)
+        fill.done(into)
+    }
+}
+
+pub fn at(raw: &[u8]) -> Option<u64> {
+    const stamp = Stamp { raw }
+    early stamp.digits() => stamp.whole()
+    stamp.date()
+}
+
+pub fn take(raw: &[u8], out: &var [u8]) -> Option<usize> {
+    early !emit.valid(raw) => Option.none
+    early raw.len() > out.len() => Option.none
+    (&var out[..raw.len()]).copy(raw)
+    early raw.len() > 0 && raw[raw.len() - 1] == 10 => Option.some(raw.len())
+    early raw.len() + 1 > out.len() => Option.none
+    out[raw.len()] = 10
+    Option.some(raw.len() + 1)
+}

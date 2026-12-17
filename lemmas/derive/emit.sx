@@ -1,0 +1,115 @@
+import form
+import line
+
+pub struct Line {
+    bytes: List<u8>
+    end: usize
+}
+
+const blank: u8 = 0
+
+pub fn write(out: &var [u8], used: usize, slice: &[u8]) -> Option<usize> {
+    early used + slice.len() > out.len() => Option.none
+    (&var out[used..used + slice.len()]).copy(slice)
+    Option.some(used + slice.len())
+}
+
+pub fn open(capacity: usize) -> Line {
+    Line { bytes: List.filled(capacity, blank), end: 0 }
+}
+
+fn zero(into: &var [u8]) -> usize {
+    into[0] = 48
+    1
+}
+
+fn digit(value: u64, into: &var [u8]) -> usize {
+    early value == 0 => zero(into)
+    let digits: [u8; 20] = [0; 20]
+    let count: usize = 0
+    let rest = value
+    for step in 0..20 {
+        early rest == 0 => break
+        digits[count] = (rest % 10).as<u8>() + 48
+        rest = rest / 10
+        count += 1
+    }
+    for index in 0..count {
+        into[index] = digits[count - 1 - index]
+    }
+    count
+}
+
+Line : Self {
+    pub fn text(self: &var Self, value: Text) {
+        self.end = value.write(&var self.bytes, self.end)
+    }
+    pub fn raw(self: &var Self, value: &[u8]) {
+        for index in 0..value.len() {
+            self.bytes[self.end] = value[index]
+            self.end += 1
+        }
+    }
+    pub fn quote(self: &var Self, value: &[u8]) {
+        self.bytes[self.end] = 34
+        self.end += 1
+        self.raw(value)
+        self.bytes[self.end] = 34
+        self.end += 1
+    }
+    pub fn count(self: &var Self, value: u64) {
+        let digits: [u8; 20] = [0; 20]
+        const size = digit(value, &var digits)
+        self.raw(&digits[..size])
+    }
+    pub fn field(self: &var Self, name: Text, value: &[u8]) {
+        self.title(name)
+        self.text(":")
+        self.quote(value)
+    }
+    fn title(self: &var Self, value: Text) {
+        self.bytes[self.end] = 34
+        self.end += 1
+        self.end = value.write(&var self.bytes, self.end)
+        self.bytes[self.end] = 34
+        self.end += 1
+    }
+    pub fn pair(self: &var Self, name: Text, value: u64) {
+        self.title(name)
+        self.text(":")
+        self.count(value)
+    }
+    pub fn slice(self: &Self) -> &[u8] {
+        &self.bytes[..self.end]
+    }
+    pub fn reset(self: &var Self) {
+        self.end = 0
+    }
+}
+
+pub fn valid(raw: &[u8]) -> bool {
+    form.valid(raw)
+}
+
+pub fn grade(bytes: &[u8], out: &var [u8]) -> Option<usize> {
+    let facts: u64 = 0
+    let at: usize = 0
+    for step in 0..bytes.len() {
+        switch (line.Cursor { bytes, start: at }).walk() {
+            Option.none => break
+            Option.some(span) => {
+                at = span.end
+                early span.cut(bytes).len() == 0 => continue
+                facts += 1
+            }
+        }
+    }
+    let sink = open(1024)
+    sink.text("{\"schema\":\"locus.quality/v1\",\"facts\":")
+    sink.count(facts)
+    sink.text(",\"matched\":0,\"unknown\":0}\n")
+    const slice = sink.slice()
+    early slice.len() > out.len() => Option.none
+    (&var out[..slice.len()]).copy(slice)
+    Option.some(slice.len())
+}

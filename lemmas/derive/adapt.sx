@@ -1,0 +1,206 @@
+import emit
+import locus.{engine, spool}
+import locus.model.{atom, event, policy, sample}
+import wenzi.json.tree
+
+fn refuse(bytes: &[u8]) -> bool {
+    let nodes: [tree.Node; 64] = [tree.blank(); 64]
+    let scratch: [u8; 1024] = [0; 1024]
+    const document = tree.parse(bytes, &var nodes, &var scratch)
+    early !document.valid() => true
+    let hook: [u8; 16] = [0; 16]
+    let ahead: [u8; 16] = [0; 16]
+    let after: [u8; 16] = [0; 16]
+    const n = "hook_event_name".write(&var hook, 0)
+    const a = "PreModelRequest".write(&var ahead, 0)
+    const b = "PostModelRequest".write(&var after, 0)
+    switch document.find(1, &hook[..n]) {
+        Option.none => true
+        Option.some(index) => {
+            const value = document.text(index)
+            value == &ahead[..a] || value == &after[..b] || value.len() == 0
+        }
+    }
+}
+
+pub fn dump(out: &var [u8]) -> Option<usize> {
+    let sink = emit.open(8)
+    sink.text("{}\n")
+    const slice = sink.slice()
+    early slice.len() > out.len() => Option.none
+    (&var out[..slice.len()]).copy(slice)
+    Option.some(slice.len())
+}
+
+view Page {
+    document: &tree.Document
+}
+
+Page : Self {
+    fn field(self: Page, name: Text) -> Option<&[u8]> {
+        let key: [u8; 16] = [0; 16]
+        const n = name.write(&var key, 0)
+        const child = self.document.find(1, &key[..n])?
+        Option.some(self.document.text(child))
+    }
+    fn nested(self: Page, parent: Text, name: Text) -> Option<&[u8]> {
+        let first: [u8; 16] = [0; 16]
+        let second: [u8; 16] = [0; 16]
+        const a = parent.write(&var first, 0)
+        const b = name.write(&var second, 0)
+        const outer = self.document.find(1, &first[..a])?
+        const child = self.document.find(outer, &second[..b])?
+        Option.some(self.document.text(child))
+    }
+}
+
+fn mark(byte: u8) -> bool {
+    early byte == 38 || byte == 124 => true
+    byte == 59 || byte == 10
+}
+
+fn mixed(command: &[u8]) -> bool {
+    for index in 0..command.len() {
+        early mark(command[index]) => true
+    }
+    false
+}
+
+fn has(command: &[u8], word: Text) -> bool {
+    let raw: [u8; 16] = [0; 16]
+    const n = word.write(&var raw, 0)
+    early n == 0 || command.len() < n => false
+    for index in 0..(command.len() - n + 1) {
+        early &command[index..index + n] == &raw[..n] => true
+    }
+    false
+}
+
+fn kind(command: &[u8]) -> u8 {
+    early mixed(command) => 0
+    early !has(command, "santi") => 0
+    early has(command, "strand") && has(command, "send") => 2
+    early has(command, "health") => 1
+    0
+}
+
+fn load(folder: &[u8], item: atom.Atom) -> bool {
+    const rule = policy.Policy { enabled: true, local: true, size: 16, limit: 1048576 }
+    switch engine.start(rule) {
+        Option.none => false
+        Option.some(live) => {
+            let worker = live
+            const status = worker.record(item)
+            early status != event.Status.queued => false
+            park(folder, &var worker)
+        }
+    }
+}
+
+fn park(folder: &[u8], worker: &var engine.Engine) -> bool {
+    switch spool.open(folder, 16, true) {
+        Result.err(error) => false
+        Result.ok(opened) => {
+            let target = opened
+            const sent = worker.settle(&var target)
+            target.close() && sent
+        }
+    }
+}
+
+fn build(bytes: &[u8], folder: &[u8]) -> bool {
+    let nodes: [tree.Node; 64] = [tree.blank(); 64]
+    let scratch: [u8; 2048] = [0; 2048]
+    const document = tree.parse(bytes, &var nodes, &var scratch)
+    early !document.valid() => false
+    const page = Page { document: &document }
+    const session = page.field("session_id")
+    const tool = page.field("tool_use_id")
+    const command = page.nested("tool_input", "command")
+    switch session {
+        Option.none => false
+        Option.some(first) => switch tool {
+            Option.none => false
+            Option.some(second) => switch command {
+                Option.none => false
+                Option.some(line) => (Note { folder, session: first, tool: second, command: line }).store()
+            }
+        }
+    }
+}
+
+view Note {
+    folder: &[u8]
+    session: &[u8]
+    tool: &[u8]
+    command: &[u8]
+}
+
+Note : Self {
+    fn store(self: Note) -> bool {
+        const at = switch sample.now() {
+            Option.none => 0
+            Option.some(value) => value
+        }
+        early at == 0 => false
+        let roles: [u8; 256] = [0; 256]
+        let payload: [u8; 256] = [0; 256]
+        let producer: [u8; 32] = [0; 32]
+        let choices: [u8; 2] = [0; 2]
+        const p = "locus-adapter-codex".write(&var producer, 0)
+        const c = "[]".write(&var choices, 0)
+        const r = self.roles(&var roles)
+        const b = body(self.command, &var payload)
+        early r == 0 || b == 0 => false
+        const detail = atom.Detail { source: &roles[..0], collections: &roles[..0] }
+        const item = atom.Atom { at, producer: &producer[..p], roles: &roles[..r], choices: &choices[..c], payload: &payload[..b], detail }
+        load(self.folder, item)
+    }
+    fn roles(self: Note, into: &var [u8]) -> usize {
+        let sink = emit.open(256)
+        sink.text("{\"codex.record\":\"hook.v1\",\"codex.session\":")
+        sink.quote(self.session)
+        sink.text(",\"codex.tool\":")
+        sink.quote(self.tool)
+        sink.text("}")
+        const slice = sink.slice()
+        early slice.len() > into.len() => 0
+        (&var into[..slice.len()]).copy(slice)
+        slice.len()
+    }
+}
+
+fn body(command: &[u8], into: &var [u8]) -> usize {
+    let sink = emit.open(256)
+    sink.text("{\"source_version\":\"unavailable\"")
+    const code = kind(command)
+    early code == 1 => extra(&var sink, "health", into)
+    early code == 2 => extra(&var sink, "strand.send", into)
+    sink.text(",\"tool_class\":\"unclassified\"}")
+    copy(&var sink, into)
+}
+
+fn extra(sink: &var emit.Line, operation: Text, into: &var [u8]) -> usize {
+    sink.text(",\"tool_class\":\"santi\",\"santi_operation\":\"")
+    sink.text(operation)
+    sink.text("\"}")
+    copy(sink, into)
+}
+
+fn copy(sink: &var emit.Line, into: &var [u8]) -> usize {
+    const slice = sink.slice()
+    early slice.len() > into.len() => 0
+    (&var into[..slice.len()]).copy(slice)
+    slice.len()
+}
+
+pub fn keep(bytes: &[u8], folder: &[u8]) -> bool {
+    early refuse(bytes) => true
+    early folder.len() == 0 => false
+    build(bytes, folder)
+    true
+}
+
+pub fn run(out: &var [u8]) -> Option<usize> {
+    dump(out)
+}

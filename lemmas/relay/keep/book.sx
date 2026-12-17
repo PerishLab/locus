@@ -1,0 +1,41 @@
+import keel.space.model.{field, record, tuple}
+import relay.send.mark
+import relay.store.{form, hold, store}
+
+pub view Desk {
+    pub space: &var hold.Space
+}
+
+fn row(owner: &[u8], path: &[u8]) -> Option<record.Record> {
+    let out = record.open()
+    out = out.push(field.words(owner))?
+    out = out.push(field.words(path))?
+    Option.some(out)
+}
+
+fn need(owner: &[u8]) -> Option<tuple.Tuple> {
+    let out = tuple.open()
+    out = out.push(field.words(owner))?
+    Option.some(out)
+}
+
+Desk : Self {
+    pub fn enroll(self: Desk, owner: &[u8], path: &[u8]) -> u8 {
+        early !mark.valid(owner) => field.Status.shape.raw()
+        early path.len() == 0 || path[0] != 47 => field.Status.shape.raw()
+        switch row(owner, path) {
+            Option.none => field.Status.shape.raw()
+            Option.some(item) => store.accept(self.space.insert(form.book, &item))
+        }
+    }
+    pub fn find(self: Desk, owner: &[u8], into: &var [u8]) -> Option<usize> {
+        const primary = need(owner)?
+        const got = self.space.find(form.book, &primary)
+        early got.status != field.Status.none.raw() || !got.found => Option.none
+        const value = got.record.at(1)?
+        const raw = value.slice()
+        early raw.len() > into.len() => Option.none
+        (&var into[..raw.len()]).copy(raw)
+        Option.some(raw.len())
+    }
+}

@@ -1,0 +1,82 @@
+import locus.model.{role, seed}
+import wenzi.json.tree
+
+const stride: usize = 640
+const limit: usize = 32
+const zero: u8 = 0
+
+pub struct Scope {
+    raw: List<u8>
+    names: List<usize>
+    sizes: List<usize>
+}
+
+pub fn open() -> Scope {
+    const empty: usize = 0
+    Scope { raw: List.filled(limit * stride, zero), names: List.filled(limit, empty), sizes: List.filled(limit, empty) }
+}
+
+Scope : Self {
+    fn find(self: &Self, name: &[u8]) -> usize {
+        for i in 0..limit {
+            const start = i * stride
+            early self.names[i] == 0 => continue
+            early tree.compare(name, &self.raw[start..start + self.names[i]]) == 0 => i
+        }
+        for i in 0..limit {
+            early self.names[i] == 0 => i
+        }
+        limit
+    }
+    pub fn read(self: &Self, name: &[u8]) -> &[u8] {
+        const index = self.find(name)
+        early index == limit || self.names[index] == 0 => &self.raw[..0]
+        const start = stride * index + 128
+        &self.raw[start..start + self.sizes[index]]
+    }
+    pub fn bind(self: &var Self, name: &[u8], value: &[u8]) -> bool {
+        early !role.valid(name) || !role.key(value) => false
+        const index = self.find(name)
+        early index == limit => false
+        const at = index * stride
+        (&var self.raw[at..at + name.len()]).copy(name)
+        const start = at + 128
+        (&var self.raw[start..start + value.len()]).copy(value)
+        self.names[index] = name.len()
+        self.sizes[index] = value.len()
+        true
+    }
+    pub fn ensure(self: &var Self, name: &[u8], supplied: &[u8], keys: &var seed.Seed) -> Option<role.Origin> {
+        early !role.valid(name) => Option.none
+        const origin = role.resolve(supplied, self.read(name))
+        switch origin {
+            role.Origin.supplied => {
+                early !self.bind(name, supplied) => Option.none
+                Option.some(origin)
+            }
+            role.Origin.inherited => Option.some(origin)
+            role.Origin.generated => {
+                let raw: [u8; 32] = [0; 32]
+                early !keys.next(&var raw) || !self.bind(name, &raw) => Option.none
+                Option.some(origin)
+            }
+        }
+    }
+    pub fn fork(self: &Self, keys: &var seed.Seed) -> Option<Scope> {
+        let next = open()
+        let names: [u8; 40] = [0; 40]
+        const end = "locus.spanlocus.tracelocus.parent".write(&var names, 0)
+        const span = self.read(&names[..10])
+        early span.len() == 0 || !next.bind(&names[21..end], span) => Option.none
+        let trace: [u8; 32] = [0; 32]
+        early !keys.next(&var trace) || !next.bind(&names[10..21], &trace) => Option.none
+        for i in 0..limit {
+            early self.names[i] == 0 => continue
+            const at = i * stride
+            const name = &self.raw[at..at + self.names[i]]
+            early name == "locus.span" || next.read(name).len() > 0 => continue
+            early !next.bind(name, self.read(name)) => Option.none
+        }
+        Option.some(next)
+    }
+}

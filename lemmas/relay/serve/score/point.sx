@@ -1,0 +1,74 @@
+import relay.serve.score.table
+import relay.serve.select
+import wenzi.json.tree
+
+pub view Plan {
+    pub raw: &[u8]
+    pub window: &select.Window
+    pub step: u64
+    pub from: u64
+    pub to: u64
+}
+
+Plan : Copy {}
+
+view Field {
+    data: tree.Document
+    root: usize
+}
+
+Field : Copy {}
+
+Field : Self {
+    fn child(self: Field, name: Text) -> Option<usize> {
+        let bytes: [u8; 64] = [0; 64]
+        const end = name.write(&var bytes, 0)
+        self.data.find(self.root, &bytes[..end])
+    }
+    fn text(self: Field, name: Text) -> &[u8] {
+        switch self.child(name) {
+            Option.none => self.data.text(0)
+            Option.some(index) => self.data.text(index)
+        }
+    }
+    fn number(self: Field, name: Text) -> Option<u64> {
+        select.number(self.data.raw(self.child(name)?))
+    }
+    fn group(self: Field, name: &[u8]) -> Option<&[u8]> {
+        early name.len() == 0 => Option.some(name)
+        let bytes: [u8; 160] = [0; 160]
+        const start = "metric.label.".write(&var bytes, 0)
+        const end = start + name.len()
+        (&var bytes[start..end]).copy(name)
+        Option.some(self.data.text(self.data.find(self.root, &bytes[..end])?))
+    }
+}
+
+Plan : Self {
+    pub fn read(self: Plan, line: &[u8], out: &var table.Table) -> Option<bool> {
+        let nodes: [tree.Node; 128] = [tree.blank(); 128]
+        let data: [u8; 4096] = [0; 4096]
+        const document = tree.parse(line, &var nodes, &var data)
+        early !document.valid() => Option.none
+        self.sample(document, out)
+    }
+    pub fn part(self: Plan, slot: usize) -> &[u8] {
+        self.window.part(self.raw, slot)
+    }
+    fn sample(self: Plan, data: tree.Document, out: &var table.Table) -> Option<bool> {
+        const root = Field { data, root: 1 }
+        const context = Field { data, root: root.child("context")? }
+        early context.text("metric.kind") != self.part(6) || context.text("metric.unit") != self.part(7) => Option.none
+        const series = context.text("metric.series")
+        const key = root.text("id")
+        early series.len() == 0 || key.len() == 0 => Option.none
+        const payload = Field { data, root: root.child("payload")? }
+        const label = context.group(self.part(9))?
+        const name = out.add(key)?
+        const source = out.add(series)?
+        const group = out.add(label)?
+        const epoch = out.add(context.text("metric.epoch"))?
+        const event = table.Event { name, series: source, label: group, epoch, at: root.number("at")?, value: payload.number("value")? }
+        Option.some(out.push(event))
+    }
+}
