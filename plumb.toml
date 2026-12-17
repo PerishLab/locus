@@ -78,10 +78,7 @@ lemmas = ["locus"]
 
 [release.specs]
 source = "https://specs.locus.perish.uk"
-version = "v0.31.0"
-
-[release.specs.issues]
-377 = "c3a3669e4ede0b1857b38fceb03b5d4068e82453944cc46dd19a8f90cc0a5cb7"
+version = "v0.32.0"
 
 [release.npm]
 registry = "https://npm.pkg.github.com/"
